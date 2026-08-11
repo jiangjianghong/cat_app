@@ -1,0 +1,149 @@
+import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
+
+import '../db/database.dart';
+import '../models/enums.dart';
+import '../models/record_type.dart';
+
+/// 猫咪数据的唯一写入口。
+///
+/// 纪律：UI 层不得直连 DAO。二期接云同步时，同步钩子只挂在 Repository 上，
+/// UI 一行不改。
+class CatRepository {
+  /// [now] 与 [newId] 可注入以便测试拿到确定的时间戳与 id。
+  CatRepository(
+    this._db, {
+    DateTime Function()? now,
+    String Function()? newId,
+  })  : _now = now ?? DateTime.now,
+        _newId = newId ?? _uuidV4;
+
+  final AppDatabase _db;
+  final DateTime Function() _now;
+  final String Function() _newId;
+
+  static String _uuidV4() => const Uuid().v4();
+
+  /// 新建猫时默认铺的磁贴：体重占宽格，其余三块占小格，共 5 格（上限 8）。
+  static const List<(RecordType, TileSize)> _defaultTiles =
+      <(RecordType, TileSize)>[
+    (RecordType.weight, TileSize.wide),
+    (RecordType.dewormInternal, TileSize.small),
+    (RecordType.bath, TileSize.small),
+    (RecordType.vaccine, TileSize.small),
+  ];
+
+  /// 全部未删除的猫，按 sortOrder 升序。
+  Stream<List<Cat>> watchAll() {
+    return (_db.select(_db.cats)
+          ..where((Cats c) => c.deletedAt.isNull())
+          ..orderBy(<OrderClauseGenerator<Cats>>[
+            (Cats c) => OrderingTerm.asc(c.sortOrder),
+          ]))
+        .watch();
+  }
+
+  Future<Cat?> getById(String id) {
+    return (_db.select(_db.cats)
+          ..where((Cats c) => c.id.equals(id) & c.deletedAt.isNull()))
+        .getSingleOrNull();
+  }
+
+  /// 创建一只猫，并连带铺好默认磁贴与提醒规则。
+  ///
+  /// 三件事在一个事务里完成：一只没有磁贴的猫会让首页空白，
+  /// 一只没有提醒规则的猫会让所有排期型磁贴退化成「N 天前」。
+  Future<Cat> create({
+    required String name,
+    int themeColorIndex = 0,
+    DateTime? birthday,
+    Gender gender = Gender.unknown,
+    String? breed,
+    bool isNeutered = false,
+    DateTime? adoptedAt,
+    String? avatarPath,
+  }) async {
+    final int ts = _now().millisecondsSinceEpoch;
+    final String id = _newId();
+
+    return _db.transaction(() async {
+      final int nextOrder = await _maxSortOrder() + 1;
+
+      await _db.into(_db.cats).insert(
+            CatsCompanion.insert(
+              id: id,
+              name: name,
+              createdAt: ts,
+              updatedAt: ts,
+              avatarPath: Value<String?>(avatarPath),
+              birthday: Value<int?>(birthday?.millisecondsSinceEpoch),
+              gender: Value<Gender>(gender),
+              breed: Value<String?>(breed),
+              isNeutered: Value<bool>(isNeutered),
+              adoptedAt: Value<int?>(adoptedAt?.millisecondsSinceEpoch),
+              themeColorIndex: Value<int>(themeColorIndex),
+              sortOrder: Value<int>(nextOrder),
+            ),
+          );
+
+      for (int i = 0; i < _defaultTiles.length; i++) {
+        final (RecordType type, TileSize size) = _defaultTiles[i];
+        await _db.into(_db.tiles).insert(
+              TilesCompanion.insert(
+                id: _newId(),
+                catId: id,
+                recordType: type.storageKey,
+                size: Value<TileSize>(size),
+                sortOrder: i,
+                createdAt: ts,
+                updatedAt: ts,
+              ),
+            );
+      }
+
+      for (final RecordType type
+          in RecordType.values.where((RecordType t) => t.hasSchedule)) {
+        await _db.into(_db.reminderRules).insert(
+              ReminderRulesCompanion.insert(
+                id: _newId(),
+                catId: id,
+                recordType: type.storageKey,
+                intervalDays: type.defaultIntervalDays!,
+                enabled: Value<bool>(type.defaultReminderEnabled),
+                createdAt: ts,
+                updatedAt: ts,
+              ),
+            );
+      }
+
+      return (await getById(id))!;
+    });
+  }
+
+  Future<void> updateCat(Cat cat) async {
+    final int ts = _now().millisecondsSinceEpoch;
+    await (_db.update(_db.cats)..where((Cats c) => c.id.equals(cat.id)))
+        .write(cat.toCompanion(false).copyWith(updatedAt: Value<int>(ts)));
+  }
+
+  /// 软删除。行保留在表里只打 deletedAt——硬删除会让二期无法把
+  /// 「这行被删了」同步给其他设备。
+  Future<void> softDelete(String id) async {
+    final int ts = _now().millisecondsSinceEpoch;
+    await (_db.update(_db.cats)..where((Cats c) => c.id.equals(id))).write(
+      CatsCompanion(
+        deletedAt: Value<int?>(ts),
+        updatedAt: Value<int>(ts),
+      ),
+    );
+  }
+
+  /// 含已删除的猫在内的最大 sortOrder，保证新猫排在最后且不与旧值撞号。
+  Future<int> _maxSortOrder() async {
+    final Expression<int> maxOrder = _db.cats.sortOrder.max();
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        _db.selectOnly(_db.cats)..addColumns(<Expression<Object>>[maxOrder]);
+    final TypedResult? row = await query.getSingleOrNull();
+    return row?.read(maxOrder) ?? -1;
+  }
+}
