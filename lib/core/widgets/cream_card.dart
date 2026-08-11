@@ -1,0 +1,94 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+
+import '../theme/colors.dart';
+import '../theme/motion.dart';
+import '../theme/shapes.dart';
+
+/// 奶油质感的卡片外壳：圆角 24、暖棕双层阴影、按下时缩到 0.96 并弹簧回弹。
+///
+/// 回弹用 [SpringSimulation] 而非固定曲线：手指抬起时的初速度会带进模拟，
+/// 快按快放和慢按慢放的手感因此不同——这是「果冻感」的来源，
+/// 用 Curves.easeOut 做不出来。
+class CreamCard extends StatefulWidget {
+  const CreamCard({
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.padding = const EdgeInsets.all(16),
+    this.color,
+    super.key,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final EdgeInsetsGeometry padding;
+  final Color? color;
+
+  @override
+  State<CreamCard> createState() => _CreamCardState();
+}
+
+class _CreamCardState extends State<CreamCard>
+    with SingleTickerProviderStateMixin {
+  /// unbounded 让弹簧可以越过 1.0 轻微过冲。
+  late final AnimationController _scale =
+      AnimationController.unbounded(vsync: this, value: 1);
+
+  bool _pressed = false;
+
+  @override
+  void dispose() {
+    _scale.dispose();
+    super.dispose();
+  }
+
+  void _down(_) {
+    setState(() => _pressed = true);
+    _scale.animateTo(
+      0.96,
+      duration: AppDurations.micro,
+      curve: AppCurves.smooth,
+    );
+  }
+
+  void _up() {
+    setState(() => _pressed = false);
+    _scale.animateWith(
+      SpringSimulation(AppCurves.spring, _scale.value, 1, 0),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
+
+    return GestureDetector(
+      onTapDown: _down,
+      onTapUp: (_) => _up(),
+      onTapCancel: _up,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: AnimatedBuilder(
+        animation: _scale,
+        builder: (BuildContext context, Widget? child) => Transform.scale(
+          scale: _scale.value,
+          child: child,
+        ),
+        child: AnimatedContainer(
+          duration: AppDurations.micro,
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            color: widget.color ?? palette.surface,
+            borderRadius: AppShapes.tile,
+            boxShadow: _pressed
+                ? AppShapes.pressed(palette)
+                : AppShapes.soft(palette),
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
