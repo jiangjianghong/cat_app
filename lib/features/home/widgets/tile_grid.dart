@@ -23,7 +23,7 @@ class TileGrid extends ConsumerWidget {
   final Color accent;
 
   static const double _gap = 12;
-  static const double _height = 104;
+  static const double _height = 112;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

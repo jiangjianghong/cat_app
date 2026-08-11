@@ -31,24 +31,35 @@ class TileContent extends StatelessWidget {
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Row(
           children: <Widget>[
             Icon(type.icon, size: 18, color: accent),
             const SizedBox(width: 6),
-            Text(
-              type.label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: palette.textSecondary,
+            Expanded(
+              child: Text(
+                type.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: palette.textSecondary,
+                ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        _body(context, palette),
+        const SizedBox(height: 8),
+        // Expanded 让内容区吃掉剩余高度，配合 FittedBox 的 scaleDown：
+        // 窄磁贴上放不下的大字号会等比缩小，而不是抛 RenderFlex overflow。
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: _body(context, palette),
+          ),
+        ),
       ],
     );
   }
@@ -121,6 +132,7 @@ class _Value extends StatelessWidget {
     final double? delta = value.delta;
 
     return Row(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.baseline,
       textBaseline: TextBaseline.alphabetic,
       children: <Widget>[
@@ -202,6 +214,7 @@ class _Countdown extends StatelessWidget {
     );
 
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         ProgressRing(
           progress: state.progress,
@@ -209,22 +222,20 @@ class _Countdown extends StatelessWidget {
           trackColor: palette.surfaceVariant,
         ),
         const SizedBox(width: 12),
-        Expanded(
-          child: overdue
-              // 逾期用柔和呼吸而非闪烁红字——提醒，不制造焦虑
-              ? label
-                  .animate(
-                    onPlay: (AnimationController c) =>
-                        c.repeat(reverse: true),
-                  )
-                  .fade(
-                    begin: 0.55,
-                    end: 1,
-                    duration: AppDurations.breath,
-                    curve: AppCurves.gentle,
-                  )
-              : label,
-        ),
+        // 逾期用柔和呼吸而非闪烁红字——提醒，不制造焦虑
+        if (overdue)
+          label
+              .animate(
+                onPlay: (AnimationController c) => c.repeat(reverse: true),
+              )
+              .fade(
+                begin: 0.55,
+                end: 1,
+                duration: AppDurations.breath,
+                curve: AppCurves.gentle,
+              )
+        else
+          label,
       ],
     );
   }
