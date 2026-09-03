@@ -29,6 +29,7 @@ class RecordFormController extends Notifier<RecordDraft> {
       );
 
   void setNumValue(double? value) => state = state.copyWith(numValue: value);
+  void replaceDraft(RecordDraft next) => state = next;
   void setTextValue(String? value) => state = state.copyWith(textValue: value);
   void setOccurredAt(DateTime value) => state = state.copyWith(occurredAt: value);
   void setExtra(String key, Object? value) {
