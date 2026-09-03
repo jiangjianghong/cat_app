@@ -52,6 +52,35 @@ class RecordRepository {
         .watch();
   }
 
+  /// 最近使用的文本值，去掉空白后按发生时间去重。
+  Stream<List<String>> watchRecentTextValues(
+    String catId,
+    RecordType type, {
+    int limit = 6,
+  }) {
+    return (_db.select(_db.records)
+          ..where((Records r) =>
+              r.catId.equals(catId) &
+              r.type.equals(type.storageKey) &
+              r.deletedAt.isNull() &
+              r.textValue.isNotNull())
+          ..orderBy(<OrderClauseGenerator<Records>>[
+            (Records r) => OrderingTerm.desc(r.occurredAt),
+          ]))
+        .watch()
+        .map((List<CatRecord> rows) {
+      final Set<String> seen = <String>{};
+      final List<String> values = <String>[];
+      for (final CatRecord row in rows) {
+        final String? value = row.textValue?.trim();
+        if (value == null || value.isEmpty || !seen.add(value)) continue;
+        values.add(value);
+        if (values.length == limit) break;
+      }
+      return values;
+    });
+  }
+
   Future<CatRecord> add({
     required String catId,
     required RecordType type,
