@@ -94,7 +94,7 @@ abstract interface class PhotoStore {
 }
 ```
 
-- [ ] **Step 1: Add dependencies and write failing tests**
+- [x] **Step 1: Add dependencies and write failing tests**
 
 Add `image_picker`, `flutter_image_compress`, `image`, `idb_shim`, and `path` with `flutter pub add`. Create an in-memory fake store test that expects a committed 2000×1000 image to be readable as JPEG with dimensions 1600×800, stores a UUID path under `photos/`, deletes paths, and removes unreferenced files.
 
@@ -120,19 +120,19 @@ Run: `flutter test test/data/photo_store_test.dart -v`
 
 Expected: FAIL because `PendingPhoto`, `PhotoStore`, `MemoryPhotoStore`, and compression implementation do not exist.
 
-- [ ] **Step 2: Implement the minimal cross-platform storage**
+- [x] **Step 2: Implement the minimal cross-platform storage**
 
 Use conditional imports in `photo_store.dart`: IO implementation stores bytes under `getApplicationDocumentsDirectory()/photos`; Web implementation stores bytes in an `idb_shim` object store named `photos`. Both implementations must create UUID filenames, decode with `image`, correct EXIF orientation when available, resize only when the longest edge exceeds 1600, encode JPEG quality 85, and expose logical paths only.
 
 Use a `MemoryPhotoStore` test double in the test file implementing the same interface; do not add a test-only production API.
 
-- [ ] **Step 3: Run tests and analyze**
+- [x] **Step 3: Run tests and analyze**
 
 Run: `flutter test test/data/photo_store_test.dart -v` and `flutter analyze`
 
 Expected: the photo store tests pass and analysis reports no issues.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add pubspec.yaml pubspec.lock lib/data/photo test/data/photo_store_test.dart
@@ -203,7 +203,7 @@ class RecordValidation {
 RecordValidation validateRecordDraft(RecordDraft draft, DateTime now);
 ```
 
-- [ ] **Step 1: Write failing metadata and draft tests**
+- [x] **Step 1: Write failing metadata and draft tests**
 
 Cover: numeric defaults (weight 4.0, temperature 38.5), copyWith immutability, whitespace normalization, vaccine options, mood/anomaly options, future timestamps, numeric bounds, diary requiring mood/body/photo, and anomaly `other` requiring description.
 
@@ -227,11 +227,11 @@ Run: `flutter test test/data/record_draft_test.dart -v`
 
 Expected: FAIL because new metadata and model types are absent.
 
-- [ ] **Step 2: Implement metadata and immutable draft**
+- [x] **Step 2: Implement metadata and immutable draft**
 
 Add `entryLabel`, `entryHint`, `options`, `allowsPhotos`, and `requiresExpandedTime` to `RecordType`. Use the exact keys from the design: vaccine `trivalent/rabies/quadrivalent/other`; mood `happy/calm/cuddly/sleepy/unwell`; anomaly `vomiting/softStool/appetiteLoss/lowEnergy/other`. Store normalized `note` and type-specific values without exposing mutable maps/lists.
 
-- [ ] **Step 3: Run tests and commit**
+- [x] **Step 3: Run tests and commit**
 
 Run: `flutter test test/data/record_draft_test.dart -v`
 
@@ -260,7 +260,7 @@ Stream<List<String>> watchRecentTextValues(
 Future<CatRecord> submit(RecordDraft draft);
 ```
 
-- [ ] **Step 1: Write failing repository and rollback tests**
+- [x] **Step 1: Write failing repository and rollback tests**
 
 Verify text values are trimmed, deduplicated by most recent `occurredAt`, isolated by cat/type, and capped at 6. Verify successful submit persists `numValue`, `textValue`, `extraJson.note`, type-specific `extra`, and `photoPaths`. Configure a fake `PhotoStore` to fail after writing two files and assert both files are deleted and no record exists.
 
@@ -285,11 +285,11 @@ Run: `flutter test test/data/record_submission_service_test.dart -v`
 
 Expected: FAIL because the history query and service do not exist.
 
-- [ ] **Step 2: Implement query and submission orchestration**
+- [x] **Step 2: Implement query and submission orchestration**
 
 Use a Drift custom query or in-memory grouping after a bounded ordered query; never read the table from UI. Build the `extra` map by merging type-specific keys with `note` only when nonblank. Call `PhotoStore.commit` first, then `RecordRepository.add`; on any exception call `deleteMany` for returned paths and rethrow a typed exception.
 
-- [ ] **Step 3: Verify and commit**
+- [x] **Step 3: Verify and commit**
 
 Run: `flutter test test/data/record_submission_service_test.dart -v` and `flutter test`
 
@@ -336,7 +336,7 @@ class RecordFormController extends FamilyNotifier<RecordDraft, RecordFormArgs> {
 }
 ```
 
-- [ ] **Step 1: Write failing controller tests**
+- [x] **Step 1: Write failing controller tests**
 
 Test that `setExtra` returns a fresh state, photo count is capped at 6, submit sets `isSubmitting`, rejects invalid drafts without calling the service, and restores `isSubmitting: false` after success or failure. Inject a fake service and fake Haptics implementation.
 
@@ -344,11 +344,11 @@ Run: `flutter test test/data/record_form_controller_test.dart -v`
 
 Expected: FAIL because the provider and controller are absent.
 
-- [ ] **Step 2: Implement provider/controller**
+- [x] **Step 2: Implement provider/controller**
 
 Register `RecordSubmissionService` and `PhotoStore` providers. Keep the controller as the only place that calls validation and submission. Map errors to stable keys (`numValue`, `occurredAt`, `textValue`, `option`, `diary`, `photos`) while the sheet supplies Chinese labels.
 
-- [ ] **Step 3: Verify and commit**
+- [x] **Step 3: Verify and commit**
 
 Run: `flutter test test/data/record_form_controller_test.dart -v` and `flutter analyze`
 
@@ -385,7 +385,7 @@ class WheelPicker extends StatefulWidget {
 Widget buildRecordFormBody({required RecordDraft draft, required WidgetRef ref});
 ```
 
-- [ ] **Step 1: Write failing Widget tests**
+- [x] **Step 1: Write failing Widget tests**
 
 Cover numeric weight/temperature ranges and displayed units, chips showing repository values and selecting a chip, segmented vaccine options, time-only no extra field, diary mood/body/photo controls, anomaly options, and wheel semantics.
 
@@ -405,11 +405,11 @@ Run: `flutter test test/features/record_forms_test.dart -v`
 
 Expected: FAIL because the form widgets are absent.
 
-- [ ] **Step 2: Implement shared widgets and form bodies**
+- [x] **Step 2: Implement shared widgets and form bodies**
 
 `WheelPicker` must use `ListWheelScrollView.useDelegate`, `diameterRatio: 1.6`, `perspective: 0.004`, magnifier 1.25, accent capsule, and call injected `Haptics.selectionClick()` from `onSelectedItemChanged`. Numeric form splits a one-decimal value into integer and tenths wheels. Chips form consumes `watchRecentTextValues`. Other forms write only through the controller.
 
-- [ ] **Step 3: Verify and commit**
+- [x] **Step 3: Verify and commit**
 
 Run: `flutter test test/features/record_forms_test.dart -v` and `flutter analyze`
 
@@ -437,7 +437,7 @@ Future<void> showRecordSheet(
 });
 ```
 
-- [ ] **Step 1: Write failing sheet tests**
+- [x] **Step 1: Write failing sheet tests**
 
 Test title and form selection, quick date labels, custom date expansion, future date error, note expansion, six-photo cap, remove-photo action, disabled save while submitting, failed save retaining the sheet, and success calling the close callback only after the checkmark state.
 
@@ -445,11 +445,11 @@ Run: `flutter test test/features/record_sheet_test.dart -v`
 
 Expected: FAIL because `RecordSheet` and `showRecordSheet` do not exist.
 
-- [ ] **Step 2: Implement shared sheet**
+- [x] **Step 2: Implement shared sheet**
 
 Use a `DraggableScrollableSheet`-compatible modal surface or a custom `OverlayEntry` with the source `Rect`; fallback to bottom scale/fade when no source rect exists. Keep the body scrollable and keyboard-safe. Implement quick dates while preserving time, three-wheel custom date with end-of-month clamping, optional time row, note under `extra.note`, platform-aware camera/gallery buttons, thumbnail bytes via `PhotoStore.readBytes`, and one `CustomPainter` for 15 paw particles. Respect `MediaQuery.disableAnimations` by replacing long transforms and particles with a 120 ms fade.
 
-- [ ] **Step 3: Verify and commit**
+- [x] **Step 3: Verify and commit**
 
 Run: `flutter test test/features/record_sheet_test.dart -v`, `flutter test`, and `flutter analyze`
 
@@ -476,7 +476,7 @@ class CategoryDrawer extends ConsumerStatefulWidget {
 }
 ```
 
-- [ ] **Step 1: Write failing drawer tests**
+- [x] **Step 1: Write failing drawer tests**
 
 Cover all four category headers, all 16 rows exactly once, row click opening the requested type, add/remove state from the alive tile stream, 8-slot disabled message “先移除一个”, and drag snapping to the three heights.
 
@@ -484,11 +484,11 @@ Run: `flutter test test/features/category_drawer_test.dart -v`
 
 Expected: FAIL because the drawer is absent.
 
-- [ ] **Step 2: Implement drawer**
+- [x] **Step 2: Implement drawer**
 
 Place the panel in the home Stack. Use one `BackdropFilter` only while expanded; transform the home content to scale 0.94 and dim it. Use `AppCurves.spring` for snap animation, `RecordType.grouped` for sections, `TileRepository.add/remove` for the trailing action, and a local `GlobalKey`/`Rect` lookup to provide the record sheet source rect. New tiles use small size; animate add/remove with a single `AnimationController` and `CustomPainter` path.
 
-- [ ] **Step 3: Verify and commit**
+- [x] **Step 3: Verify and commit**
 
 Run: `flutter test test/features/category_drawer_test.dart -v` and `flutter analyze`
 
@@ -517,7 +517,7 @@ typedef RecordSheetOpener = Future<void> Function({
 });
 ```
 
-- [ ] **Step 1: Write failing end-to-end Widget tests**
+- [x] **Step 1: Write failing end-to-end Widget tests**
 
 Add tests that tap the weight tile, see the weight sheet, save a different numeric value, and observe the tile update from the database stream. Add a drawer-to-sheet test and a diary photo draft test using a fake PhotoStore. Assert existing seed data remains available and no hardcoded tile value is used.
 
@@ -536,11 +536,11 @@ Run: `flutter test test/features/home_page_test.dart -v`
 
 Expected: FAIL because tiles have no record-sheet opener and no drawer is mounted.
 
-- [ ] **Step 2: Implement home Stack and callbacks**
+- [x] **Step 2: Implement home Stack and callbacks**
 
 Pass `onOpenRecord` and `sourceRect` through `TileGrid` and its card. Mount `CategoryDrawer` at the bottom of the same Stack. Register providers with overrides in tests. In `main.dart`, start `PhotoStore.cleanOrphans` asynchronously after `runApp`; swallow/log cleanup errors without blocking startup.
 
-- [ ] **Step 3: Verify and commit**
+- [x] **Step 3: Verify and commit**
 
 Run: `flutter test test/features/home_page_test.dart -v`, `flutter test`, `flutter analyze`
 
@@ -559,7 +559,7 @@ git commit -m "feat: connect record entry to home"
 - Modify: `web` only if IndexedDB initialization requires a bootstrap entry
 - Create: `test/features/platform_photo_behavior_test.dart` if a platform branch needs regression coverage
 
-- [ ] **Step 1: Write failing platform behavior tests**
+- [x] **Step 1: Write failing platform behavior tests**
 
 Use `debugDefaultTargetPlatformOverride` or injectable capability providers to assert Android/iOS expose camera and gallery actions, while Windows/Linux/macOS/Web expose gallery/file actions only.
 
@@ -567,11 +567,11 @@ Run: `flutter test test/features/platform_photo_behavior_test.dart -v`
 
 Expected: FAIL until capability selection is wired.
 
-- [ ] **Step 2: Implement permissions and capability selection**
+- [x] **Step 2: Implement permissions and capability selection**
 
 Add Android camera/read media permission declarations and iOS camera/photo usage descriptions. Do not render a camera button on desktop/Web. Map permission errors to “未获得相机/照片权限，可在系统设置中开启”.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run:
 
@@ -585,7 +585,7 @@ flutter build web
 
 Expected: all commands exit 0. If no Android SDK/device is available, record the exact environment limitation and still require the debug build command to complete when the SDK exists.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add android ios windows web test/features/platform_photo_behavior_test.dart
@@ -599,7 +599,7 @@ git commit -m "chore: wire platform photo capabilities"
 - Modify: `docs/superpowers/plans/2026-09-03-plan-2-record-entry-loop.md` to mark completed steps only after evidence.
 - Create: `.superpowers/sdd/progress.md` with one line per reviewed task.
 
-- [ ] **Step 1: Run the complete verification set**
+- [x] **Step 1: Run the complete verification set**
 
 Run from the worktree root:
 
@@ -621,7 +621,7 @@ Run `flutter run -d windows` and manually verify:
 
 Capture any remaining issue as a failing test and fix it before marking the task complete.
 
-- [ ] **Step 2: Update plan and durable ledger**
+- [x] **Step 2: Update plan and durable ledger**
 
 Mark only verified checkboxes in this plan. Write `.superpowers/sdd/progress.md` entries in the form:
 
@@ -629,7 +629,7 @@ Mark only verified checkboxes in this plan. Write `.superpowers/sdd/progress.md`
 Task 1: complete (commit <base7>..<head7>, tests <command>, review clean)
 ```
 
-- [ ] **Step 3: Commit the verified milestone**
+- [x] **Step 3: Commit the verified milestone**
 
 ```bash
 git add docs/superpowers/plans/2026-09-03-plan-2-record-entry-loop.md .superpowers/sdd/progress.md
