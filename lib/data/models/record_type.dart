@@ -1,5 +1,37 @@
 import 'package:flutter/material.dart';
 
+@immutable
+class RecordOption {
+  const RecordOption({required this.key, required this.label, required this.icon});
+
+  final String key;
+  final String label;
+  final IconData icon;
+}
+
+const List<RecordOption> _vaccineOptions = <RecordOption>[
+  RecordOption(key: 'trivalent', label: '猫三联', icon: Icons.vaccines_outlined),
+  RecordOption(key: 'rabies', label: '狂犬', icon: Icons.shield_outlined),
+  RecordOption(key: 'quadrivalent', label: '猫四联', icon: Icons.vaccines),
+  RecordOption(key: 'other', label: '其他', icon: Icons.more_horiz),
+];
+
+const List<RecordOption> _moodOptions = <RecordOption>[
+  RecordOption(key: 'happy', label: '开心', icon: Icons.sentiment_very_satisfied_outlined),
+  RecordOption(key: 'calm', label: '平静', icon: Icons.sentiment_neutral_outlined),
+  RecordOption(key: 'cuddly', label: '撒娇', icon: Icons.favorite_outline),
+  RecordOption(key: 'sleepy', label: '困倦', icon: Icons.bedtime_outlined),
+  RecordOption(key: 'unwell', label: '不舒服', icon: Icons.sick_outlined),
+];
+
+const List<RecordOption> _anomalyOptions = <RecordOption>[
+  RecordOption(key: 'vomiting', label: '呕吐', icon: Icons.sick_outlined),
+  RecordOption(key: 'softStool', label: '软便', icon: Icons.water_drop_outlined),
+  RecordOption(key: 'appetiteLoss', label: '不吃饭', icon: Icons.no_food_outlined),
+  RecordOption(key: 'lowEnergy', label: '精神差', icon: Icons.sentiment_dissatisfied_outlined),
+  RecordOption(key: 'other', label: '其他', icon: Icons.more_horiz),
+];
+
 /// 记录类型的分类分组，决定抽屉里的分节顺序。
 enum RecordCategory {
   body('身体数据'),
@@ -78,6 +110,8 @@ enum RecordType {
     form: RecordFormKind.numeric,
     display: TileDisplayKind.value,
     numeric: NumericSpec(min: 0.5, max: 15.0, unit: 'kg'),
+    entryLabel: '体重',
+    entryHint: '滚动选择体重',
   ),
   temperature(
     label: '体温',
@@ -86,6 +120,8 @@ enum RecordType {
     form: RecordFormKind.numeric,
     display: TileDisplayKind.value,
     numeric: NumericSpec(min: 35.0, max: 42.0, unit: '℃'),
+    entryLabel: '体温',
+    entryHint: '滚动选择体温',
   ),
 
   // ── 健康医疗 ──────────────────────────────
@@ -97,6 +133,8 @@ enum RecordType {
     display: TileDisplayKind.schedule,
     defaultIntervalDays: 90,
     defaultReminderEnabled: true,
+    entryLabel: '药品名称',
+    entryHint: '例如：大宠爱',
   ),
   dewormExternal(
     label: '体外驱虫',
@@ -106,6 +144,8 @@ enum RecordType {
     display: TileDisplayKind.schedule,
     defaultIntervalDays: 30,
     defaultReminderEnabled: true,
+    entryLabel: '药品名称',
+    entryHint: '例如：福来恩',
   ),
   vaccine(
     label: '疫苗',
@@ -115,6 +155,8 @@ enum RecordType {
     display: TileDisplayKind.schedule,
     defaultIntervalDays: 365,
     defaultReminderEnabled: true,
+    options: _vaccineOptions,
+    entryLabel: '疫苗种类',
   ),
   checkup(
     label: '体检',
@@ -124,6 +166,8 @@ enum RecordType {
     display: TileDisplayKind.schedule,
     defaultIntervalDays: 180,
     defaultReminderEnabled: true,
+    entryLabel: '医院',
+    entryHint: '例如：爱宠医院',
   ),
   medication(
     label: '用药',
@@ -131,6 +175,8 @@ enum RecordType {
     category: RecordCategory.medical,
     form: RecordFormKind.chips,
     display: TileDisplayKind.schedule,
+    entryLabel: '药品名称',
+    entryHint: '例如：益生菌',
   ),
 
   // ── 日常护理 ──────────────────────────────
@@ -181,6 +227,8 @@ enum RecordType {
     category: RecordCategory.daily,
     form: RecordFormKind.chips,
     display: TileDisplayKind.schedule,
+    entryLabel: '粮食品牌',
+    entryHint: '例如：皇家',
   ),
   litterChange(
     label: '换猫砂',
@@ -196,6 +244,9 @@ enum RecordType {
     category: RecordCategory.daily,
     form: RecordFormKind.composite,
     display: TileDisplayKind.schedule,
+    options: _anomalyOptions,
+    allowsPhotos: true,
+    entryLabel: '描述',
   ),
   diary(
     label: '日记',
@@ -203,6 +254,10 @@ enum RecordType {
     category: RecordCategory.daily,
     form: RecordFormKind.narrative,
     display: TileDisplayKind.schedule,
+    options: _moodOptions,
+    allowsPhotos: true,
+    requiresExpandedTime: true,
+    entryLabel: '日记正文',
   );
 
   const RecordType({
@@ -214,6 +269,11 @@ enum RecordType {
     this.numeric,
     this.defaultIntervalDays,
     this.defaultReminderEnabled = false,
+    this.entryLabel,
+    this.entryHint,
+    this.options = const <RecordOption>[],
+    this.allowsPhotos = false,
+    this.requiresExpandedTime = false,
   });
 
   final String label;
@@ -230,6 +290,18 @@ enum RecordType {
 
   /// 新建猫时该类型的提醒是否默认开启。
   final bool defaultReminderEnabled;
+
+  final String? entryLabel;
+  final String? entryHint;
+  final List<RecordOption> options;
+  final bool allowsPhotos;
+  final bool requiresExpandedTime;
+
+  List<RecordOption> get moodOptions =>
+      this == RecordType.diary ? options : const <RecordOption>[];
+
+  List<RecordOption> get anomalyOptions =>
+      this == RecordType.anomaly ? options : const <RecordOption>[];
 
   /// 该类型是否有「下次到期」的概念。
   bool get hasSchedule => defaultIntervalDays != null;
