@@ -13,8 +13,13 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_animate: ^4.5.2
+  flutter_image_compress: ^2.5.1
   flutter_riverpod: ^3.0.0
+  idb_shim: ^2.9.8
+  image: ^4.9.2
+  image_picker: ^1.2.3
   intl: ^0.20.3
+  path: ^1.9.1
   path_provider: ^2.1.6
   uuid: ^4.6.0
 
