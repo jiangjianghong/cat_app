@@ -103,3 +103,5 @@ class WebPhotoStore implements PhotoStore {
     }
   }
 }
+
+PhotoStore createPhotoStore() => WebPhotoStore();

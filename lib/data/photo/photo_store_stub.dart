@@ -34,3 +34,5 @@ class UnsupportedPhotoStore implements PhotoStore {
   Future<void> cleanOrphans(Set<String> referencedPaths) async =>
       throw _unsupported();
 }
+
+PhotoStore createPhotoStore() => const UnsupportedPhotoStore();

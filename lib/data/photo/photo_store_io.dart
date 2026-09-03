@@ -89,3 +89,5 @@ class LocalPhotoStore implements PhotoStore {
     }
   }
 }
+
+PhotoStore createPhotoStore() => LocalPhotoStore();

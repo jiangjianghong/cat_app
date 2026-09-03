@@ -8,6 +8,8 @@ import 'repositories/cat_repository.dart';
 import 'repositories/record_repository.dart';
 import 'repositories/reminder_repository.dart';
 import 'repositories/tile_repository.dart';
+import 'photo/photo_store.dart';
+import 'services/record_submission_service.dart';
 
 /// 定位一块磁贴所需的最小信息。
 ///
@@ -35,6 +37,17 @@ final Provider<ReminderRepository> reminderRepositoryProvider =
 final Provider<TileRepository> tileRepositoryProvider =
     Provider<TileRepository>(
         (Ref ref) => TileRepository(ref.watch(databaseProvider)));
+
+final Provider<PhotoStore> photoStoreProvider =
+    Provider<PhotoStore>((Ref ref) => createPhotoStore());
+
+final Provider<RecordSubmissionService> recordSubmissionServiceProvider =
+    Provider<RecordSubmissionService>(
+      (Ref ref) => RecordSubmissionService(
+        ref.watch(recordRepositoryProvider),
+        ref.watch(photoStoreProvider),
+      ),
+    );
 
 /// 全部未删除的猫。
 final StreamProvider<List<Cat>> catsProvider =
