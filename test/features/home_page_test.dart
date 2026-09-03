@@ -6,6 +6,8 @@ import 'package:cat_app/data/repositories/record_repository.dart';
 import 'package:cat_app/data/seed_service.dart';
 import 'package:cat_app/features/home/widgets/cat_switcher.dart';
 import 'package:cat_app/features/home/widgets/tile_grid.dart';
+import 'package:cat_app/features/record/record_sheet.dart';
+import 'package:cat_app/features/drawer/category_drawer.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,14 +89,14 @@ void main() {
     expect(find.text('+0.1'), findsOneWidget);
   });
 
-  testWidgets('倒计时按周期真实计算：驱虫 87 天前 + 90 天周期 = 还有 3 天',
-      (WidgetTester tester) async {
+  testWidgets('倒计时按周期真实计算：驱虫 87 天前 + 90 天周期 = 还有 3 天', (
+    WidgetTester tester,
+  ) async {
     await pumpApp(tester);
     expect(find.text('还有 3 天'), findsOneWidget);
   });
 
-  testWidgets('洗澡默认不提醒，显示相对天数而非倒计时',
-      (WidgetTester tester) async {
+  testWidgets('洗澡默认不提醒，显示相对天数而非倒计时', (WidgetTester tester) async {
     await pumpApp(tester);
     expect(find.text('12 天前'), findsOneWidget);
   });
@@ -118,5 +120,40 @@ void main() {
     // 黑炭的体重是 5.1kg，且它只有体重和洗澡两条记录
     expect(find.text('5.1'), findsOneWidget);
     expect(find.text('4.2'), findsNothing);
+  });
+
+  testWidgets('点击体重磁贴打开统一记录弹窗', (WidgetTester tester) async {
+    await pumpApp(tester);
+
+    await tester.tap(find.text('体重').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(RecordSheet), findsOneWidget);
+    expect(find.text('保存'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('保存').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  testWidgets('从分类抽屉点击日记打开同一个记录弹窗', (WidgetTester tester) async {
+    await pumpApp(tester);
+
+    await tester.tap(find.text('添加记录').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.scrollUntilVisible(
+      find.text('日记'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(CategoryDrawer),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.text('日记'));
+    await tester.pump();
+
+    expect(find.byType(RecordSheet), findsOneWidget);
+    expect(find.text('日记'), findsWidgets);
   });
 }

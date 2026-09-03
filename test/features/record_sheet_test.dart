@@ -25,16 +25,16 @@ void main() {
   tearDown(() => db.close());
 
   Widget harness(RecordType type) => ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-          photoStoreProvider.overrideWithValue(TestPhotoStore()),
-        ],
-        child: MaterialApp(
-          home: Scaffold(
-            body: RecordSheet(catId: catId, type: type, initialNow: now),
-          ),
-        ),
-      );
+    overrides: [
+      databaseProvider.overrideWithValue(db),
+      photoStoreProvider.overrideWithValue(TestPhotoStore()),
+    ],
+    child: MaterialApp(
+      home: Scaffold(
+        body: RecordSheet(catId: catId, type: type, initialNow: now),
+      ),
+    ),
+  );
 
   testWidgets('弹窗显示类型标题、快捷日期和保存按钮', (tester) async {
     await tester.pumpWidget(harness(RecordType.weight));
@@ -53,17 +53,28 @@ void main() {
     await tester.pump();
     expect(find.byType(TextField), findsWidgets);
   });
+
+  testWidgets('自定义日期使用年月日滚筒', (tester) async {
+    await tester.pumpWidget(harness(RecordType.weight));
+    await tester.tap(find.text('自定义'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('年份'), findsOneWidget);
+    expect(find.bySemanticsLabel('月份'), findsOneWidget);
+    expect(find.bySemanticsLabel('日期'), findsOneWidget);
+  });
 }
 
 class TestPhotoStore implements PhotoStore {
   @override
-  Future<List<PendingPhoto>> pickGallery({required int maxCount}) async => <PendingPhoto>[];
+  Future<List<PendingPhoto>> pickGallery({required int maxCount}) async =>
+      <PendingPhoto>[];
   @override
   Future<PendingPhoto?> pickCamera() async => null;
   @override
   Future<Uint8List?> readBytes(String relativePath) async => null;
   @override
-  Future<List<String>> commit(Iterable<PendingPhoto> photos) async => <String>[];
+  Future<List<String>> commit(Iterable<PendingPhoto> photos) async =>
+      <String>[];
   @override
   Future<void> delete(String relativePath) async {}
   @override

@@ -12,8 +12,8 @@ class RecordRepository {
     this._db, {
     DateTime Function()? now,
     String Function()? newId,
-  })  : _now = now ?? DateTime.now,
-        _newId = newId ?? _uuidV4;
+  }) : _now = now ?? DateTime.now,
+       _newId = newId ?? _uuidV4;
 
   final AppDatabase _db;
   final DateTime Function() _now;
@@ -30,10 +30,12 @@ class RecordRepository {
     int limit = 2,
   }) {
     return (_db.select(_db.records)
-          ..where((Records r) =>
-              r.catId.equals(catId) &
-              r.type.equals(type.storageKey) &
-              r.deletedAt.isNull())
+          ..where(
+            (Records r) =>
+                r.catId.equals(catId) &
+                r.type.equals(type.storageKey) &
+                r.deletedAt.isNull(),
+          )
           ..orderBy(<OrderClauseGenerator<Records>>[
             (Records r) => OrderingTerm.desc(r.occurredAt),
           ])
@@ -59,26 +61,49 @@ class RecordRepository {
     int limit = 6,
   }) {
     return (_db.select(_db.records)
-          ..where((Records r) =>
-              r.catId.equals(catId) &
-              r.type.equals(type.storageKey) &
-              r.deletedAt.isNull() &
-              r.textValue.isNotNull())
+          ..where(
+            (Records r) =>
+                r.catId.equals(catId) &
+                r.type.equals(type.storageKey) &
+                r.deletedAt.isNull() &
+                r.textValue.isNotNull(),
+          )
           ..orderBy(<OrderClauseGenerator<Records>>[
             (Records r) => OrderingTerm.desc(r.occurredAt),
           ]))
         .watch()
         .map((List<CatRecord> rows) {
-      final Set<String> seen = <String>{};
-      final List<String> values = <String>[];
-      for (final CatRecord row in rows) {
-        final String? value = row.textValue?.trim();
-        if (value == null || value.isEmpty || !seen.add(value)) continue;
-        values.add(value);
-        if (values.length == limit) break;
+          final Set<String> seen = <String>{};
+          final List<String> values = <String>[];
+          for (final CatRecord row in rows) {
+            final String? value = row.textValue?.trim();
+            if (value == null || value.isEmpty || !seen.add(value)) continue;
+            values.add(value);
+            if (values.length == limit) break;
+          }
+          return values;
+        });
+  }
+
+  /// 当前记录引用的全部照片逻辑路径，用于启动时清理孤儿文件。
+  Future<Set<String>> referencedPhotoPaths() async {
+    final List<CatRecord> rows = await (_db.select(
+      _db.records,
+    )..where((Records r) => r.deletedAt.isNull())).get();
+    final Set<String> paths = <String>{};
+    for (final CatRecord row in rows) {
+      final String? json = row.photoPaths;
+      if (json == null || json.isEmpty) continue;
+      try {
+        final Object? decoded = jsonDecode(json);
+        if (decoded is List) {
+          paths.addAll(decoded.whereType<String>());
+        }
+      } on FormatException {
+        // 损坏的旧记录不应阻塞启动；对应文件会被孤儿清理回收。
       }
-      return values;
-    });
+    }
+    return paths;
   }
 
   Future<CatRecord> add({
@@ -93,7 +118,9 @@ class RecordRepository {
     final int ts = _now().millisecondsSinceEpoch;
     final String id = _newId();
 
-    await _db.into(_db.records).insert(
+    await _db
+        .into(_db.records)
+        .insert(
           RecordsCompanion.insert(
             id: id,
             catId: catId,
@@ -114,18 +141,17 @@ class RecordRepository {
           ),
         );
 
-    return (_db.select(_db.records)..where((Records r) => r.id.equals(id)))
-        .getSingle();
+    return (_db.select(
+      _db.records,
+    )..where((Records r) => r.id.equals(id))).getSingle();
   }
 
   Future<void> softDelete(String id) async {
     final int ts = _now().millisecondsSinceEpoch;
-    await (_db.update(_db.records)..where((Records r) => r.id.equals(id)))
-        .write(
-      RecordsCompanion(
-        deletedAt: Value<int?>(ts),
-        updatedAt: Value<int>(ts),
-      ),
+    await (_db.update(
+      _db.records,
+    )..where((Records r) => r.id.equals(id))).write(
+      RecordsCompanion(deletedAt: Value<int?>(ts), updatedAt: Value<int>(ts)),
     );
   }
 }

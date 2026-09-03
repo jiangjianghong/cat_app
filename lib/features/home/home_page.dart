@@ -8,6 +8,9 @@ import '../../core/theme/motion.dart';
 import '../../data/db/database.dart';
 import '../../data/providers.dart';
 import '../../data/seed_service.dart';
+import '../../data/models/record_type.dart';
+import '../drawer/category_drawer.dart';
+import '../record/record_sheet.dart';
 import 'widgets/cat_switcher.dart';
 import 'widgets/tile_grid.dart';
 
@@ -66,20 +69,47 @@ class _HomeScaffold extends StatelessWidget {
       body: SafeArea(
         child: cat == null
             ? _Empty(palette: palette)
-            : CustomScrollView(
-                slivers: <Widget>[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                      child: _Greeting(cat: cat!, palette: palette),
-                    ),
+            : Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  CustomScrollView(
+                    slivers: <Widget>[
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                          child: _Greeting(cat: cat!, palette: palette),
+                        ),
+                      ),
+                      const SliverToBoxAdapter(child: CatSwitcher()),
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+                        sliver: SliverToBoxAdapter(
+                          child: TileGrid(
+                            catId: cat!.id,
+                            accent: accent,
+                            onOpenRecord:
+                                ({
+                                  required String catId,
+                                  required RecordType type,
+                                  required Rect sourceRect,
+                                }) {
+                                  showRecordSheet(
+                                    context,
+                                    catId: catId,
+                                    type: type,
+                                    sourceRect: sourceRect,
+                                  );
+                                },
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SliverToBoxAdapter(child: CatSwitcher()),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-                    sliver: SliverToBoxAdapter(
-                      child: TileGrid(catId: cat!.id, accent: accent),
-                    ),
+                  CategoryDrawer(
+                    catId: cat!.id,
+                    onOpenRecord: (RecordType type) {
+                      showRecordSheet(context, catId: cat!.id, type: type);
+                    },
                   ),
                 ],
               ),
@@ -97,27 +127,26 @@ class _Greeting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          cat.name,
-          style: TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w700,
-            color: palette.textPrimary,
-          ),
-        ),
-        if (cat.birthday != null)
-          Text(
-            _age(DateTime.fromMillisecondsSinceEpoch(cat.birthday!)),
-            style: TextStyle(fontSize: 13, color: palette.textSecondary),
-          ),
-      ],
-    ).animate().fadeIn(duration: AppDurations.normal).moveY(
-          begin: -8,
-          end: 0,
-          curve: AppCurves.smooth,
-        );
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              cat.name,
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+                color: palette.textPrimary,
+              ),
+            ),
+            if (cat.birthday != null)
+              Text(
+                _age(DateTime.fromMillisecondsSinceEpoch(cat.birthday!)),
+                style: TextStyle(fontSize: 13, color: palette.textSecondary),
+              ),
+          ],
+        )
+        .animate()
+        .fadeIn(duration: AppDurations.normal)
+        .moveY(begin: -8, end: 0, curve: AppCurves.smooth);
   }
 
   static String _age(DateTime birthday) {
@@ -144,12 +173,10 @@ class _Empty extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(
-            Icons.pets,
-            size: 56,
-            color: palette.textTertiary,
-          )
-              .animate(onPlay: (AnimationController c) => c.repeat(reverse: true))
+          Icon(Icons.pets, size: 56, color: palette.textTertiary)
+              .animate(
+                onPlay: (AnimationController c) => c.repeat(reverse: true),
+              )
               .scaleXY(
                 begin: 1,
                 end: 1.08,
