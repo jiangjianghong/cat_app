@@ -5,14 +5,60 @@ import 'package:cat_app/data/repositories/cat_repository.dart';
 import 'package:cat_app/data/repositories/record_repository.dart';
 import 'package:cat_app/data/seed_service.dart';
 import 'package:cat_app/features/home/widgets/cat_switcher.dart';
+import 'package:cat_app/features/home/widgets/edit_mode_bar.dart';
+import 'package:cat_app/features/home/widgets/tile_card.dart';
 import 'package:cat_app/features/home/widgets/tile_grid.dart';
+import 'package:cat_app/features/home/widgets/tile_layout.dart';
 import 'package:cat_app/features/record/record_sheet.dart';
 import 'package:cat_app/features/drawer/category_drawer.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/test_db.dart';
+
+/// 代替 `pumpAndSettle`。
+///
+/// 首页有两处无限循环动画：数据到达前磁贴渲染带 shimmer 的骨架；种子数据里
+/// 第一只猫的疫苗已逾期，逾期倒计时那行挂着无限呼吸 fade。settle 会一直等到
+/// 超时。改用确定时长的 pump——落位弹簧约 300-400ms、磁贴离场 240ms、双击
+/// 判定窗口 300ms，1 秒全都覆盖得住。
+Future<void> settle(WidgetTester tester) async {
+  for (int i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+}
+
+/// 模拟系统返回键。
+///
+/// 这个 Flutter 版本的 flutter_test 还没有 `simulateSystemBack()`，所以直接往
+/// 导航通道推 popRoute——系统返回键就是走这条路径进框架的，PopScope 的拦截
+/// 也挂在这条路径上。
+Future<void> systemBack(WidgetTester tester) async {
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    SystemChannels.navigation.name,
+    SystemChannels.navigation.codec.encodeMethodCall(
+      const MethodCall('popRoute'),
+    ),
+    null,
+  );
+}
+
+/// 编辑条常驻树上、靠透明度与位移隐藏，所以断言的是可见度而不是存在与否。
+///
+/// 读 [FadeTransition] 当前的动画值而不是 `AnimatedOpacity.opacity`：后者只
+/// 说明「要求它淡出」，前者才证明真的淡到了 0。
+double editBarOpacity(WidgetTester tester) {
+  final FadeTransition fade = tester.widget<FadeTransition>(
+    find.descendant(
+      of: find.byType(EditModeBar),
+      matching: find.byType(FadeTransition),
+    ),
+  );
+  return fade.opacity.value;
+}
 
 /// 端到端装配测试：真实数据库 + 真实 provider 图 + 真实 widget 树，
 /// 只把数据库换成内存实例。
@@ -155,5 +201,125 @@ void main() {
 
     expect(find.byType(RecordSheet), findsOneWidget);
     expect(find.text('日记'), findsWidgets);
+  });
+
+  testWidgets('长按磁贴后顶部出现编辑条，点「完成」退出', (WidgetTester tester) async {
+    await pumpApp(tester);
+    expect(editBarOpacity(tester), 0, reason: '非编辑态编辑条不可见');
+
+    await tester.longPress(find.text('体重'));
+    await settle(tester);
+
+    expect(find.text('拖动排序 · 双击换尺寸'), findsOneWidget);
+    expect(editBarOpacity(tester), 1);
+
+    await tester.tap(find.text('完成'));
+    await settle(tester);
+
+    expect(find.byIcon(Icons.close), findsNothing);
+    expect(editBarOpacity(tester), 0);
+  });
+
+  testWidgets('编辑态下返回键退出编辑态而不是退出页面', (WidgetTester tester) async {
+    await pumpApp(tester);
+    await tester.longPress(find.text('体重'));
+    await settle(tester);
+    expect(find.byIcon(Icons.close), findsWidgets);
+
+    await systemBack(tester);
+    await settle(tester);
+
+    expect(find.byIcon(Icons.close), findsNothing);
+    expect(find.text('体重'), findsOneWidget, reason: '页面还在');
+  });
+
+  testWidgets('点网格空白处退出编辑态；点磁贴本体不退出也不开弹窗', (
+    WidgetTester tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.longPress(find.text('体重'));
+    await settle(tester);
+
+    // 磁贴本体：不退出、不开记录弹窗。
+    await tester.tap(find.text('体重'));
+    await settle(tester);
+    expect(find.byIcon(Icons.close), findsWidgets, reason: '还在编辑态');
+    expect(find.text('保存'), findsNothing, reason: '编辑态里单击不开弹窗');
+
+    // 种子是 1 块 wide + 3 块 small，最后一行的右半格是空位：那里没有任何
+    // widget，是网格里真正的空白处。用最后一块磁贴的矩形推出它的中心。
+    final Rect last = tester.getRect(find.byType(TileCard).last);
+    await tester.tapAt(last.center + Offset(last.width + kTileGap, 0));
+    await settle(tester);
+
+    expect(find.byIcon(Icons.close), findsNothing);
+  });
+
+  testWidgets('编辑态时抽屉把手淡出', (WidgetTester tester) async {
+    await pumpApp(tester);
+    final Finder panel = find.byKey(
+      const ValueKey<String>('category-drawer-panel'),
+    );
+    expect(panel, findsOneWidget);
+
+    await tester.longPress(find.text('体重'));
+    await settle(tester);
+
+    // AnimatedOpacity 渲染出来的是 FadeTransition 而不是 Opacity。
+    final FadeTransition fade = tester.widget<FadeTransition>(
+      find.ancestor(of: panel, matching: find.byType(FadeTransition)).first,
+    );
+    expect(fade.opacity.value, 0);
+
+    final IgnorePointer guard = tester.widget<IgnorePointer>(
+      find.ancestor(of: panel, matching: find.byType(IgnorePointer)).first,
+    );
+    expect(guard.ignoring, isTrue, reason: '看不见就不该点得到');
+  });
+
+  testWidgets('非编辑态单击磁贴仍即时打开记录弹窗', (WidgetTester tester) async {
+    await pumpApp(tester);
+
+    await tester.tap(find.text('体重'));
+    // 只 pump 一帧、不推进假时钟：双击识别器若把单击压到 kDoubleTapTimeout
+    // 之后，这一帧里弹窗还不会出现。带时长的 pump 抓不到这个回归——elapse
+    // 会把那 300ms 的 timer 一起烧掉。
+    await tester.pump();
+
+    expect(find.text('保存'), findsOneWidget);
+
+    // 弹窗里的 flutter_animate 排了零延迟 Timer，卸载树之前先烧掉。
+    await settle(tester);
+  });
+
+  // 编辑态是长按抬起磁贴的同一帧才打开的，而首页壳层现在也 watch 了这个
+  // provider——那一帧整棵内容子树都会重建。如果重建改变了网格之上的结构，
+  // LongPressDraggable 的 State 会被 dispose，而 Flutter 把 onDragUpdate /
+  // onDragEnd 都包在 mounted 守卫里，拖拽会被静默丢掉、表现成「拖了但顺序
+  // 没变」。TileGrid 自己的测试不含首页壳层，盖不住这条路径。
+  testWidgets('长按抬起磁贴的同一帧进编辑态，这次拖拽不会被丢掉', (
+    WidgetTester tester,
+  ) async {
+    await pumpApp(tester);
+    expect(
+      tester.getCenter(find.text('体重')).dy,
+      lessThan(tester.getCenter(find.text('体内驱虫')).dy),
+      reason: '体重是 wide，本来独占第一行',
+    );
+
+    final Offset start = tester.getCenter(find.byType(TileCard).first);
+    final Offset end = tester.getCenter(find.byType(TileCard).last);
+    final TestGesture gesture = await tester.startGesture(start);
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 20));
+    await gesture.moveTo(end);
+    await tester.pump();
+    await gesture.up();
+    await settle(tester);
+
+    expect(
+      tester.getCenter(find.text('体重')).dy,
+      greaterThan(tester.getCenter(find.text('体内驱虫')).dy),
+      reason: '拖到最后一位就该排到最后一位',
+    );
   });
 }

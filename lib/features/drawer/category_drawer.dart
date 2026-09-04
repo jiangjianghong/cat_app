@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/colors.dart';
+import '../../core/theme/motion.dart';
 import '../../core/theme/shapes.dart';
 import '../../data/db/database.dart';
 import '../../data/models/enums.dart';
 import '../../data/models/record_type.dart';
 import '../../data/providers.dart';
 import '../../data/repositories/tile_repository.dart';
+import '../home/tile_edit_mode.dart';
 
 /// 首页底部的分类抽屉。
 ///
@@ -90,60 +92,79 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
   @override
   Widget build(BuildContext context) {
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
+    final bool editing = ref.watch(tileEditModeProvider);
 
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        _availableHeight = constraints.maxHeight;
-        if (_availableHeight > 0 && _height > _availableHeight) {
-          _height = _availableHeight;
-        }
+    // 编辑态里唯一该动的是磁贴，抽屉退场。
+    //
+    // 淡出的同时必须 IgnorePointer：把手那一格是 HitTestBehavior.opaque 的
+    // GestureDetector，只把透明度降到 0 它照样吃点击——一个看不见的东西
+    // 拦下「点空白处退出编辑态」，是最难查的那类 bug。
+    //
+    // curve 必须显式写：ImplicitlyAnimatedWidget 默认 Curves.linear，
+    // 不写就破了「全 App 只用 AppCurves 四条曲线」这条纪律。
+    return IgnorePointer(
+      ignoring: editing,
+      child: AnimatedOpacity(
+        opacity: editing ? 0 : 1,
+        duration: AppDurations.normal,
+        curve: AppCurves.emphasized,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            _availableHeight = constraints.maxHeight;
+            if (_availableHeight > 0 && _height > _availableHeight) {
+              _height = _availableHeight;
+            }
 
-        final bool expanded = _height > _handleHeight + 1;
-        return Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (expanded)
-              GestureDetector(
-                key: const ValueKey<String>('category-drawer-backdrop'),
-                onTap: () => _animateTo(_handleHeight),
-                child: ColoredBox(color: Colors.black.withValues(alpha: 0.10)),
-              ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: SizedBox(
-                key: const ValueKey<String>('category-drawer-panel'),
-                height: _height.clamp(
-                  _handleHeight,
-                  math.max(_handleHeight, constraints.maxHeight),
-                ),
-                width: constraints.maxWidth,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: _onDragUpdate,
-                  onVerticalDragEnd: _onDragEnd,
-                  child: Material(
-                    color: palette.surface,
-                    elevation: expanded ? 10 : 4,
-                    borderRadius: AppShapes.sheet,
-                    clipBehavior: Clip.antiAlias,
-                    child: expanded
-                        ? _ExpandedDrawer(
-                            catId: widget.catId,
-                            onOpenRecord: widget.onOpenRecord,
-                            palette: palette,
-                            onCollapse: () => _animateTo(_handleHeight),
-                            onExpand: () => _animateTo(_availableHeight),
-                            onDragUpdate: _onDragUpdate,
-                            onDragEnd: _onDragEnd,
-                          )
-                        : _CollapsedHandle(onTap: _toggle),
+            final bool expanded = _height > _handleHeight + 1;
+            return Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                if (expanded)
+                  GestureDetector(
+                    key: const ValueKey<String>('category-drawer-backdrop'),
+                    onTap: () => _animateTo(_handleHeight),
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: 0.10),
+                    ),
+                  ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SizedBox(
+                    key: const ValueKey<String>('category-drawer-panel'),
+                    height: _height.clamp(
+                      _handleHeight,
+                      math.max(_handleHeight, constraints.maxHeight),
+                    ),
+                    width: constraints.maxWidth,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragUpdate: _onDragUpdate,
+                      onVerticalDragEnd: _onDragEnd,
+                      child: Material(
+                        color: palette.surface,
+                        elevation: expanded ? 10 : 4,
+                        borderRadius: AppShapes.sheet,
+                        clipBehavior: Clip.antiAlias,
+                        child: expanded
+                            ? _ExpandedDrawer(
+                                catId: widget.catId,
+                                onOpenRecord: widget.onOpenRecord,
+                                palette: palette,
+                                onCollapse: () => _animateTo(_handleHeight),
+                                onExpand: () => _animateTo(_availableHeight),
+                                onDragUpdate: _onDragUpdate,
+                                onDragEnd: _onDragEnd,
+                              )
+                            : _CollapsedHandle(onTap: _toggle),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ],
-        );
-      },
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

@@ -11,7 +11,9 @@ import '../../data/seed_service.dart';
 import '../../data/models/record_type.dart';
 import '../drawer/category_drawer.dart';
 import '../record/record_sheet.dart';
+import 'tile_edit_mode.dart';
 import 'widgets/cat_switcher.dart';
+import 'widgets/edit_mode_bar.dart';
 import 'widgets/tile_grid.dart';
 
 /// 开发期种子。计划 3 实现首次启动引导后删除。
@@ -54,66 +56,112 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-class _HomeScaffold extends StatelessWidget {
+class _HomeScaffold extends ConsumerWidget {
   const _HomeScaffold({required this.cat, required this.accent});
 
   final Cat? cat;
   final Color accent;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
+    final bool editing = ref.watch(tileEditModeProvider);
 
-    return Scaffold(
-      backgroundColor: palette.background,
-      body: SafeArea(
-        child: cat == null
-            ? _Empty(palette: palette)
-            : Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  CustomScrollView(
-                    slivers: <Widget>[
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                          child: _Greeting(cat: cat!, palette: palette),
-                        ),
+    return PopScope<Object?>(
+      canPop: !editing,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (!didPop) ref.read(tileEditModeProvider.notifier).exit();
+      },
+      child: Scaffold(
+        backgroundColor: palette.background,
+        body: SafeArea(
+          child: cat == null
+              ? _Empty(palette: palette)
+              : GestureDetector(
+                  // 编辑态时接住落到空白处的点击，这是三条退出路径之一。
+                  //
+                  // 它是祖先而不是铺在 Stack 最底下的一层：CustomScrollView
+                  // 里的 Scrollable 默认 HitTestBehavior.opaque 且铺满整页，
+                  // 命中测试到不了它下面的兄弟节点——底层退出层实测一次点击
+                  // 都收不到。把 Scrollable 改成 deferToChild 能让点击穿下去，
+                  // 但空白处也就按不动页面了：滚动手势同样要靠 Scrollable
+                  // 在命中链上才收得到。
+                  //
+                  // 当祖先反而正好：祖先的识别器最后进竞技场，任何更深的
+                  // 识别器都赢在它前面。磁贴的 CreamCard 永远挂着
+                  // onTapDown/onTapUp，点在磁贴上是磁贴赢（不退出）；「完成」
+                  // 与猫咪头像同理；只有谁都不接的空白处才轮到这里。
+                  //
+                  // 这一层必须常驻、只切 onTap：长按抬起磁贴与进入编辑态是
+                  // 同一帧，此时若在网格之上插入一层 widget，下面整棵子树会
+                  // 重新 inflate、LongPressDraggable 的 State 被 dispose，
+                  // 这次拖拽就被静默丢掉了。
+                  onTap: editing
+                      ? () => ref.read(tileEditModeProvider.notifier).exit()
+                      : null,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      _content(context),
+                      CategoryDrawer(
+                        catId: cat!.id,
+                        onOpenRecord: (RecordType type) {
+                          showRecordSheet(context, catId: cat!.id, type: type);
+                        },
                       ),
-                      const SliverToBoxAdapter(child: CatSwitcher()),
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
-                        sliver: SliverToBoxAdapter(
-                          child: TileGrid(
-                            catId: cat!.id,
-                            accent: accent,
-                            onOpenRecord:
-                                ({
-                                  required String catId,
-                                  required RecordType type,
-                                  required Rect sourceRect,
-                                }) {
-                                  showRecordSheet(
-                                    context,
-                                    catId: catId,
-                                    type: type,
-                                    sourceRect: sourceRect,
-                                  );
-                                },
-                          ),
+                      Align(
+                        alignment: Alignment.topCenter,
+                        // 不再包 SafeArea：body 已经是 SafeArea，编辑条作为这个
+                        // Stack 的子节点本就在安全区内，再包一层是双倍顶部内距。
+                        child: EditModeBar(
+                          visible: editing,
+                          onDone: () =>
+                              ref.read(tileEditModeProvider.notifier).exit(),
                         ),
                       ),
                     ],
                   ),
-                  CategoryDrawer(
-                    catId: cat!.id,
-                    onOpenRecord: (RecordType type) {
-                      showRecordSheet(context, catId: cat!.id, type: type);
-                    },
-                  ),
-                ],
-              ),
+                ),
+        ),
       ),
+    );
+  }
+
+  Widget _content(BuildContext context) {
+    final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
+
+    return CustomScrollView(
+      slivers: <Widget>[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+            child: _Greeting(cat: cat!, palette: palette),
+          ),
+        ),
+        const SliverToBoxAdapter(child: CatSwitcher()),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+          sliver: SliverToBoxAdapter(
+            child: TileGrid(
+              catId: cat!.id,
+              accent: accent,
+              onOpenRecord:
+                  ({
+                    required String catId,
+                    required RecordType type,
+                    required Rect sourceRect,
+                  }) {
+                    showRecordSheet(
+                      context,
+                      catId: catId,
+                      type: type,
+                      sourceRect: sourceRect,
+                    );
+                  },
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
