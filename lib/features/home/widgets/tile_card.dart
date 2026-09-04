@@ -88,6 +88,10 @@ class _TileCardState extends ConsumerState<TileCard>
   /// 反过来的话 tilesProvider 会立刻推回新列表、磁贴直接从树上消失，
   /// 离场动画根本没有机会播。
   Future<void> _remove() async {
+    // 防重入。✕ 在 Stack 里是 card 的兄弟，不在 _exit 那层 AnimatedBuilder
+    // 内部，所以离场那 240ms 里它既不缩小也不失效——连点两次会拿到两个
+    // TickerFuture，onRemove 被回调两次，父级就会二次落库、多退一次编辑态。
+    if (_exit.isAnimating || _exit.isCompleted) return;
     await _exit.forward();
     if (!mounted) return;
     widget.onRemove?.call();
@@ -235,17 +239,33 @@ class _RemoveButtonState extends State<_RemoveButton>
         button: true,
         child: GestureDetector(
           onTap: widget.onTap,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              shape: BoxShape.circle,
-              boxShadow: AppShapes.pressed(
-                CreamPalette.of(Theme.of(context).brightness),
+          // 命中区撑到 32×32，且只朝磁贴内侧展开（圆圈仍贴在盒子右上角，
+          // 视觉位置和直径都不变）。圆圈只有 22px 且有 6px 探到磁贴外面，
+          // 而 RenderBox.hitTest 先做 size.contains——探出去的部分点不到，
+          // 真正可点的只剩图标那十来个像素，远低于 WCAG 2.2 的 24×24 最小
+          // 目标尺寸，而删除是不可逆操作。撑到 32 后落在磁贴内的有效区是
+          // 26×26。
+          //
+          // opaque 是必需的：默认的 deferToChild 只在圆圈本身被命中时才算
+          // 命中，撑大盒子等于没撑。
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox.square(
+            dimension: 32,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  shape: BoxShape.circle,
+                  boxShadow: AppShapes.pressed(
+                    CreamPalette.of(Theme.of(context).brightness),
+                  ),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(Icons.close, size: 14),
+                ),
               ),
-            ),
-            child: const Padding(
-              padding: EdgeInsets.all(4),
-              child: Icon(Icons.close, size: 14),
             ),
           ),
         ),

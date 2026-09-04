@@ -171,4 +171,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(toggled, isTrue);
   });
+
+  testWidgets('✕ 的命中区比圆圈大：往磁贴内侧偏 14px 仍能删除', (
+    WidgetTester tester,
+  ) async {
+    bool removed = false;
+    await pumpCard(
+      tester,
+      (Animation<double> j) => TileCard(
+        tile: makeTile('bath'),
+        accent: const Color(0xFFE8A87C),
+        editing: true,
+        jiggle: j,
+        onRemove: () => removed = true,
+      ),
+    );
+
+    // 圆圈只有 22px（半边 11px），还有 6px 探到磁贴外面根本点不到——hitTest
+    // 先做 size.contains。所以命中区要朝磁贴内侧撑开，让落在磁贴内的有效区
+    // 不小于 WCAG 2.2 要求的 24×24。偏 14px 已经出了圆圈，仍然要能删。
+    final Offset center = tester.getCenter(find.byIcon(Icons.close));
+    await tester.tapAt(center + const Offset(-14, 14));
+    await tester.pumpAndSettle();
+
+    expect(removed, isTrue, reason: '点不准的代价是误删或反复戳');
+  });
 }
