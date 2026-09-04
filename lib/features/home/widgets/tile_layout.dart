@@ -97,26 +97,37 @@ TileLayout layoutTiles({
   );
 }
 
-/// 指针位置对应的插入索引：中心点离指针最近的那个 slot。
+/// 指针位置对应的插入下标：应该插到 [layout] 的第几块**之前**。返回 `[0, n]`。
 ///
-/// 取最近中心而不是「指针落在哪个矩形里」：混排会留空位、块之间还有
-/// 间隙，矩形命中会有死区，指针飘进洞里就没有答案。最近中心永远给得出
-/// 一个答案；又因为每次搬动后布局立即重算，它是收敛稳定的。
+/// **[layout] 必须是「不含被拖那一块」的其余 n−1 块的布局。** 这是防抽动的
+/// 关键：若把被拖磁贴自己也排进去，它换到新下标后会改变贪心换行的结果、把
+/// 自己的中心挪离指针，于是「换回去」反而更近——指针不动，顺序就在两个排列
+/// 之间每帧来回翻，每块磁贴被中途重定目标、反向飞回，看着就是抽动。
+///
+/// 排除自己之后，结果只取决于指针与其余磁贴，而后者在一次拖拽期间相对顺序
+/// 不变，所以「算下标 → 换位 → 重排 → 再算下标」这个闭环一轮就到不动点。
+/// `test/features/tile_layout_test.dart` 的「拖拽闭环的收敛性」锁住这一点。
 int insertionIndexFor({
   required TileLayout layout,
   required Offset localPosition,
+  double gap = kTileGap,
+  double tileHeight = kTileHeight,
 }) {
-  if (layout.slots.isEmpty) return 0;
-
-  int best = 0;
-  double bestDistance = double.infinity;
-
-  for (final (int i, TileSlot slot) in layout.slots.indexed) {
-    final double distance = (slot.rect.center - localPosition).distanceSquared;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = i;
-    }
+  final double pitch = tileHeight + gap;
+  int index = 0;
+  for (final TileSlot slot in layout.slots) {
+    if (_precedes(slot.rect, localPosition, pitch)) index++;
   }
-  return best;
+  return index;
+}
+
+/// 阅读顺序上 [rect] 是否排在指针之前：先比行，同行再比水平中心。
+///
+/// 行用 pitch 分桶而不是拿 rect 的垂直范围去判断，这样指针落在两行之间那
+/// 12px 间隙里也有确定答案，不会出现死区。
+bool _precedes(Rect rect, Offset pointer, double pitch) {
+  final int slotRow = (rect.top / pitch).round();
+  final int pointerRow = (pointer.dy / pitch).floor();
+  if (slotRow != pointerRow) return slotRow < pointerRow;
+  return rect.center.dx < pointer.dx;
 }

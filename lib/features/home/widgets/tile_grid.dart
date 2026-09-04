@@ -94,17 +94,23 @@ class _TileGridState extends ConsumerState<TileGrid>
     });
   }
 
-  void _onDragUpdate(DragUpdateDetails details, TileLayout layout) {
+  void _onDragUpdate(DragUpdateDetails details, double width) {
     final int? from = _dragIndex;
     if (from == null) return;
 
     final RenderBox? box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
 
+    // 判断用的布局必须**排除被拖的那一块**，否则会抽动：它换到新下标后会
+    // 改变贪心换行的结果、把自己的中心挪离指针，于是「换回去」反而更近，
+    // 指针不动顺序也会每帧来回翻。排除自己之后其余磁贴的相对顺序在一次拖拽
+    // 里恒定，目标下标就只取决于指针，一轮到不动点。
+    final List<Tile> others = _order.toList()..removeAt(from);
+
     // 必须转成局部坐标：insertionIndexFor 比的是 layoutTiles 算出的 rect，
-    // 那是以网格左上角为原点的。喂全局坐标进去索引会恒为 0。
+    // 那是以网格左上角为原点的。喂全局坐标进去下标会恒为 0。
     final int to = insertionIndexFor(
-      layout: layout,
+      layout: layoutTiles(tiles: others, width: width),
       localPosition: box.globalToLocal(details.globalPosition),
     );
     if (to == from) return;
@@ -265,7 +271,7 @@ class _TileGridState extends ConsumerState<TileGrid>
                       child: _draggable(
                         index: i,
                         slot: slot,
-                        layout: layout,
+                        width: constraints.maxWidth,
                         editing: editing,
                         reduceMotion: reduceMotion,
                       ),
@@ -282,7 +288,7 @@ class _TileGridState extends ConsumerState<TileGrid>
   Widget _draggable({
     required int index,
     required TileSlot slot,
-    required TileLayout layout,
+    required double width,
     required bool editing,
     required bool reduceMotion,
   }) {
@@ -303,7 +309,7 @@ class _TileGridState extends ConsumerState<TileGrid>
       // 5 行、手机上要竖向滚动，delay 0 会让拖拽识别器抢掉滚动手势。
       delay: kLongPressTimeout,
       onDragStarted: () => _onDragStarted(index),
-      onDragUpdate: (DragUpdateDetails d) => _onDragUpdate(d, layout),
+      onDragUpdate: (DragUpdateDetails d) => _onDragUpdate(d, width),
       // 用 onDraggableCanceled 而不是 onDragEnd：后者在 drag_target.dart:536
       // 被包在 `if (mounted)` 里，拖拽期间 draggable 一旦被卸载就永远不回调，
       // 于是 _dragIndex 永远清不掉、_sync 被永久挡死，页面从此显示上一只猫的
