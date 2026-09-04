@@ -28,7 +28,10 @@
 - `ref.listen` 监听可空状态的 provider 时必须显式写类型参数（如 `ref.listen<String?>`），否则 analyzer 报 `could_not_infer`。CFE 比 analyzer 宽松，只跑测试发现不了这类 error。
 - **`overrides:` 列表不要写 `<Override>` 类型标注。** 本项目解析到的 riverpod 里 `Override` 不是可用类型（实测 `non_type_as_type_argument`）；全仓库既有测试一律写裸列表字面量。
 - **`num.clamp(int, double)` 的静态返回类型是 `num`**，喂给 `double` 参数在 `strict-casts` 下编译不过。三个参数要同为 double：写 `.clamp(0.0, 1.1)` 而不是 `.clamp(0, 1.1)`。
-- **凡是要 `pumpAndSettle()` 的 widget 测试，必须用内存库覆盖 `databaseProvider`**（`createTestDatabase()`，见 `test/helpers/test_db.dart`）。裸 `ProviderScope` 下 `tileStateProvider` 返回 null，`TileContent` 会渲染带 shimmer 的骨架，那是 `repeat()` 的无限动画，`pumpAndSettle` 必然超时；空内存库会收敛到 `TileEmpty`（纯文本、零动画）。
+- **`pumpAndSettle()` 有两个无限动画雷区，都在 `tile_content.dart` 里：**
+  - `state == null` 走 `_Skeleton`（`tile_content.dart:69`），里面是 `.animate(onPlay: (c) => c.repeat()).shimmer(...)`（`:93`）。所以要 `pumpAndSettle` 的测试**必须用内存库覆盖 `databaseProvider`**（`createTestDatabase()`，见 `test/helpers/test_db.dart`）；空库会收敛到静态的 `TileEmpty`（`tile_state.dart:78` → `tile_content.dart:100-117`，纯 `Text`、零 controller）。
+  - **`TileCountdown` 且 `isOverdue` 时**（`tile_content.dart:226-236`）label 挂了 `.animate(onPlay: (c) => c.repeat(reverse: true)).fade(...)`，同样无限。**内存库解决不了这个**——种子数据里第一只猫的疫苗就是逾期的，默认磁贴又含疫苗，所以任何用 `seedIfEmpty()` 且渲染完整网格的测试都不能用 `pumpAndSettle`。
+  - 既有做法参考 `test/features/home_page_test.dart` 的 `pumpApp`：用 `for (int i = 0; i < 5; i++) await tester.pump(const Duration(milliseconds: 300));` 代替 settle，注释里写明了原因。弹簧落位约 300–400ms，删除离场是 `AppDurations.normal` 240ms。
 - 本阶段不做：磁贴新增（抽屉已负责）、跨猫拖拽、磁贴分组、删除的 Undo、设置页「减弱动画」开关、抽屉的两项动画补齐。
 
 ---
