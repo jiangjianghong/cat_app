@@ -32,6 +32,13 @@
   - `state == null` 走 `_Skeleton`（`tile_content.dart:69`），里面是 `.animate(onPlay: (c) => c.repeat()).shimmer(...)`（`:93`）。所以要 `pumpAndSettle` 的测试**必须用内存库覆盖 `databaseProvider`**（`createTestDatabase()`，见 `test/helpers/test_db.dart`）；空库会收敛到静态的 `TileEmpty`（`tile_state.dart:78` → `tile_content.dart:100-117`，纯 `Text`、零 controller）。
   - **`TileCountdown` 且 `isOverdue` 时**（`tile_content.dart:226-236`）label 挂了 `.animate(onPlay: (c) => c.repeat(reverse: true)).fade(...)`，同样无限。**内存库解决不了这个**——种子数据里第一只猫的疫苗就是逾期的，默认磁贴又含疫苗，所以任何用 `seedIfEmpty()` 且渲染完整网格的测试都不能用 `pumpAndSettle`。
   - 既有做法参考 `test/features/home_page_test.dart` 的 `pumpApp`：用 `for (int i = 0; i < 5; i++) await tester.pump(const Duration(milliseconds: 300));` 代替 settle，注释里写明了原因。弹簧落位约 300–400ms，删除离场是 `AppDurations.normal` 240ms。
+- **测试体里 `await` drift 的 Future 会永久挂死**，症状是 `did not complete` 而不是断言失败。`AutomatedTestWidgetsFlutterBinding.runTest` 只 `fakeAsync.flushMicrotasks()`（`binding.dart:2506`）、**不跑 timer**，而 drift 的 query stream 会排 timer。widget 树**内部**的数据库调用不受影响（`pump(duration)` 会 elapse 假时钟）。解法：测试体里的数据库读写一律包 `tester.runAsync(...)`。
+- **不带时长的 `pump()` 不会烧掉 flutter_animate 的零延迟 Timer**，测试尾巴会报 `A Timer is still pending even after the widget tree was disposed`。`_AnimateState._restart` 用 `Future.delayed(widget.delay, ...)`，`delay` 为 0 也是个 Timer，`dispose` 里只 `ignore()` 不 cancel。所以卸载树之前要**先** `pump(1ms)`（树还在，`_play` 不会打到已 dispose 的 controller）**再** `pumpWidget(SizedBox.shrink())`。
+- **`kLongPressTimeout` 不在 `material.dart` 的 re-export 里**，要 `import 'package:flutter/gestures.dart'`。
+- **进入编辑态的那一帧不要立刻 tap ✕。** ✕ 进场是 `scale 0→1` 弹簧且 `transformHitTests` 默认为 true，长按后只 `pump()` 一帧时 scale≈0，tap 必然打空。先 settle 再点。
+- **入场错峰的 `.animate()` 包装层必须常驻，不能按 `editing` 切换。** 长按抬起磁贴的同一帧就进编辑态，若此时 `Positioned` 下的子 widget 从 `Animate` 变成 `LongPressDraggable`，`Widget.canUpdate` 不成立 → 旧 Element 整棵 deactivate → Draggable 的 State 被 dispose，而 Flutter 的 `_startDrag` 把 `onDragUpdate` / `onDragEnd` 都包在 `if (mounted)` 里（`drag_target.dart:522-528`），**拖拽被静默丢掉**，表现就是「拖了但顺序没变」，且 `_dragIndex` 永远清不掉、`_sync` 从此被挡死。flutter_animate 4.5.2 的 `_AnimateState.didUpdateWidget`（`animate.dart:294-306`）只在 `controller` / `_duration` 变化时重播、`delay` 变不重播，所以常驻不会导致重排时又淡入一遍。
+- **`DraggableDetails.offset` 是全局坐标**（`drag_target.dart:589-591`），而布局函数算出的 `Rect` 是网格局部坐标。当落位起点用之前必须 `globalToLocal`，否则真机上磁贴会从屏幕左上方飞过来（测试里网格恰在 (0,0) 会掩盖这个 bug）。
+- **扩命中区光包 `SizedBox` 没用**：`GestureDetector` 默认 `deferToChild`，透明区域不算命中，必须同时给 `behavior: HitTestBehavior.opaque`。
 - 本阶段不做：磁贴新增（抽屉已负责）、跨猫拖拽、磁贴分组、删除的 Undo、设置页「减弱动画」开关、抽屉的两项动画补齐。
 
 ---
