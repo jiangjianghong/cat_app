@@ -260,7 +260,7 @@ _spring.animateWith(SpringSimulation(AppCurves.spring, 0, 1, 0));
 
 ### 4.4 减弱动画
 
-`MediaQuery.disableAnimations` 为真时：抖动完全不播（静态 0°）、落位与让位改成 `AppDurations.micro` 的线性补间、删除只淡出不旋转。设置页里的「减弱动画」开关是里程碑 8 的事，本阶段只接系统无障碍这一路。
+`MediaQuery.disableAnimations` 为真时：抖动完全不播（静态 0°）、落位与让位改成 `AppDurations.micro` + `AppCurves.smooth` 的短补间（去掉弹簧过冲，但保留位置在变的连续感）、删除只淡出不旋转。设置页里的「减弱动画」开关是里程碑 8 的事，本阶段只接系统无障碍这一路。
 
 ---
 
@@ -334,7 +334,10 @@ _spring.animateWith(SpringSimulation(AppCurves.spring, 0, 1, 0));
 | `lib/features/home/widgets/tile_grid.dart` | `Wrap` 换成 `Stack`；`ConsumerWidget` → `ConsumerStatefulWidget`（要持 `_order` / `_dragIndex` / `_removing` / 抖动 controller） |
 | `lib/features/home/home_page.dart` | 挂编辑条、全屏退出层、`PopScope` |
 | `lib/features/drawer/category_drawer.dart` | 编辑态时淡出 + `IgnorePointer` |
-| `lib/data/providers.dart` 与 `lib/data/services/record_form_controller.dart` | 把 `hapticsProvider` 从 `record_form_controller.dart:78` 挪到 `providers.dart`。编辑态现在也要用它，它不再是录入专属的了 |
+| `lib/core/utils/haptics.dart` | 接收从 `record_form_controller.dart:78` 迁来的 `hapticsProvider`。编辑态现在也要用它，它不再是录入专属的了；放在 core 而非 `data/providers.dart`，是为了让 `core/widgets/wheel_picker.dart` 能直接取用而不反向依赖 data 层 |
+| `lib/core/widgets/wheel_picker.dart` | 改成 `ConsumerStatefulWidget`，`haptics` 为 null 时从 `hapticsProvider` 取。现状是 5 个调用点都没传这个可选参数，上游规格 §4.4 的「每滚过一格触觉反馈」是死代码 |
+| `lib/core/widgets/cream_card.dart` | 新增 `onDoubleTap`，与 `onTap` 共用同一个 `GestureDetector` |
+| `lib/core/theme/shapes.dart` | 新增 `AppShapes.lifted`（拖拽抬起时的加深阴影） |
 | `test/features/home_page_test.dart` | §6.3 的回归 |
 
 ---
