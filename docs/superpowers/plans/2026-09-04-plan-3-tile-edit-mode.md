@@ -1499,6 +1499,10 @@ class EditModeBar extends StatelessWidget {
         child: AnimatedOpacity(
           opacity: visible ? 1 : 0,
           duration: AppDurations.normal,
+          // 必须显式给曲线：ImplicitlyAnimatedWidget 默认 Curves.linear
+          // （implicit_animations.dart:288），不写就会和上面 AnimatedSlide 的
+          // emphasized 不同步，也破了「全 App 只用四条 AppCurves」这条纪律。
+          curve: AppCurves.emphasized,
           child: _bar(palette),
         ),
       ),
