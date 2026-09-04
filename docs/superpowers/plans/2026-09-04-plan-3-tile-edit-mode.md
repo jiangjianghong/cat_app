@@ -1557,10 +1557,14 @@ git commit -m "feat: add edit mode bar"
 
 测试直接挂 `TileGrid` 而不是整个 `CatApp`：拖拽与落库需要真实数据库和真实 provider 图，但不需要首页的其余部分。首页接线的验证留给 Task 8。
 
-**本 task 必须顺手处理的两件事（Task 5 交接时留下的）：**
+**本 task 必须顺手处理的三件事（前面几个 task 交接下来的）：**
 
 1. **删掉 `tile_grid.dart` 里原有的 `TileRecordOpener` typedef。** Task 5 已把这个 typedef 放进 `tile_card.dart`，现在两处各有一份。本 task 是全文替换 `tile_grid.dart`，替换后必须只保留 `export 'tile_card.dart' show TileRecordOpener;`——否则 `tile_grid.dart` 同时声明并 re-export 同名类型，`home_page.dart` 的引用会歧义。
+
+2. **删掉 `tile_grid.dart:38-39` 的私有常量 `_gap = 12` 与 `_height = 112`**，全部改用 `tile_layout.dart` 导出的 `kTileGap` / `kTileHeight`。现在这两组值是重复而非共用，以后改 gap 只改一处会静默失配、且编译期发现不了。
 2. **把 ✕ 的命中区扩到至少 24×24。** 现在 `_RemoveButton` 视觉直径约 22px 且 `Positioned(top: -6, right: -6)` 有 6px 探到磁贴外面；`RenderBox.hitTest` 先做 `size.contains`，探出去那部分点不到，有效命中区只有约 16×16，低于 WCAG 2.2 的 24×24 最小目标尺寸——而删除是不可逆操作，点不准的代价是误删或反复戳。**做法：圆圈的视觉位置和尺寸不动**，在 `_RemoveButton` 外层包一个 32×32 的透明 `SizedBox` 并让圆圈居中，使落在磁贴内的有效区达到 26×26。在 `test/features/tile_card_test.dart` 补一条断言：`tester.getSize(find.byType(_RemoveButton) 的可命中祖先)` 不小于 24×24，或更直接地断言点击圆圈边缘 10px 处仍能触发 `onRemove`。
+
+3. **`_order` 必须是可增删的 list。** `knownTiles` 返回 `toList(growable: false)`，直接在它上面 `insert` / `removeAt` 会在运行时抛 `UnsupportedError`，编译期发现不了。`_sync` 里必须再 `.toList()` 拷一份（计划给的代码已经这么写了，改的时候别把它简化掉）。
 
 - [ ] **Step 1: 写会失败的测试**
 

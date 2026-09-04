@@ -64,6 +64,8 @@ class TileEditMode extends Notifier<bool> {
 
 切猫自动退出放在 `build()` 里而不是 UI 侧，是为了不依赖某个 widget「记得」做这件事。
 
+**已知缺口，留给里程碑 5：** 这条只覆盖「用户主动切猫」。若猫被删除，`selectedCatProvider` 会回退到第一只（`providers.dart:70-76`），但 `selectedCatIdProvider` 本身不变，所以 listener 不触发，编辑态会带着旧猫的状态继续操作新猫的磁贴——正是这条机制想防的事。删猫功能属于里程碑 5「档案与详情」，届时必须一起处理。
+
 ### 2.2 拖拽中的临时顺序不进 provider
 
 `_order`（工作顺序）、`_dragIndex`（正在拖的索引）、`_removing`（正在播离场动画的 id 集合）都留在 `_TileGridState` 的局部 state。
