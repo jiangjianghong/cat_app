@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:cat_app/core/utils/haptics.dart';
 
-class WheelPicker extends StatefulWidget {
+class WheelPicker extends ConsumerStatefulWidget {
   const WheelPicker({
     required this.values,
     required this.value,
@@ -16,13 +17,16 @@ class WheelPicker extends StatefulWidget {
   final int value;
   final ValueChanged<int> onChanged;
   final String label;
+
+  /// 显式传入的 haptics 优先，未传时兜到 provider——这样直接构造本 widget 的
+  /// widget 测试不必套 ProviderScope。
   final Haptics? haptics;
 
   @override
-  State<WheelPicker> createState() => _WheelPickerState();
+  ConsumerState<WheelPicker> createState() => _WheelPickerState();
 }
 
-class _WheelPickerState extends State<WheelPicker> {
+class _WheelPickerState extends ConsumerState<WheelPicker> {
   late final FixedExtentScrollController _controller =
       FixedExtentScrollController(initialItem: widget.value.clamp(0, widget.values.length - 1));
 
@@ -57,7 +61,8 @@ class _WheelPickerState extends State<WheelPicker> {
           magnification: 1.25,
           onSelectedItemChanged: (int index) {
             widget.onChanged(index);
-            widget.haptics?.selectionClick();
+            final Haptics haptics = widget.haptics ?? ref.read(hapticsProvider);
+            haptics.selectionClick();
           },
           childDelegate: ListWheelChildLoopingListDelegate(
             children: <Widget>[

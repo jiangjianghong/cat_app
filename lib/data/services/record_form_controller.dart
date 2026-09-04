@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/utils/haptics.dart';
 import '../models/record_draft.dart';
 import '../models/record_type.dart';
 import '../models/record_validation.dart';
@@ -74,5 +73,3 @@ class RecordValidationException implements Exception {
 final recordFormProvider = NotifierProvider.family<RecordFormController, RecordDraft, RecordFormArgs>(
   RecordFormController.new,
 );
-
-final hapticsProvider = Provider<Haptics>((Ref ref) => const SystemHaptics());
