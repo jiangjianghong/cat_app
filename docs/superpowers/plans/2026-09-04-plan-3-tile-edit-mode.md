@@ -634,10 +634,15 @@ class WheelPicker extends ConsumerStatefulWidget {
 class _WheelPickerState extends ConsumerState<WheelPicker> {
   // 其余不变，只改 onSelectedItemChanged 里的那一行：
   //   widget.haptics?.selectionClick();
-  // 改成：
-  //   (widget.haptics ?? ref.read(hapticsProvider)).selectionClick();
+  // 改成带声明类型的局部变量，再调用：
+  //   final Haptics haptics = widget.haptics ?? ref.read(hapticsProvider);
+  //   haptics.selectionClick();
 }
 ```
+
+**不要写成一行 `(widget.haptics ?? ref.read(hapticsProvider)).selectionClick();`——编译不过。** `??` 的右操作数在没有下推上下文时会拿左操作数的 `Haptics?` 当上下文类型，`ref.read` 的 `StateT` 于是被推成 `Haptics?`，整个表达式类型成了 `Haptics?`，报 `Method 'selectionClick' cannot be called on 'Haptics?' because it is potentially null`。声明局部变量给出了 `Haptics` 这个下推上下文，推断才正确。（Task 7 里的 `ref.read(hapticsProvider).selectionClick()` 没有 `??`，不受影响。）
+
+删掉 `record_form_controller.dart` 里那行声明后，该文件的 `import '../../core/utils/haptics.dart';` 会变成 unused（文件内已无 `Haptics` / `SystemHaptics` 引用），一并删掉，否则 analyze 报 `unused_import`。
 
 显式的 `haptics` 参数保留：直接构造 `WheelPicker` 的既有 widget 测试不必套 `ProviderScope`。
 
