@@ -39,4 +39,18 @@ abstract final class AppShapes {
           offset: const Offset(0, 1),
         ),
       ];
+
+  /// 拖拽抬起时加深的阴影，配合 scale 1.05 制造「拿起来」的错觉。
+  static List<BoxShadow> lifted(CreamPalette palette) => <BoxShadow>[
+        BoxShadow(
+          color: palette.shadowNear,
+          blurRadius: 16,
+          offset: const Offset(0, 6),
+        ),
+        BoxShadow(
+          color: palette.shadowFar,
+          blurRadius: 40,
+          offset: const Offset(0, 16),
+        ),
+      ];
 }
