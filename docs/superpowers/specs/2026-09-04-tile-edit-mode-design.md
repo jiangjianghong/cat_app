@@ -77,12 +77,17 @@ class TileEditMode extends Notifier<bool> {
 | 路径 | 实现 |
 |---|---|
 | 顶部编辑条「完成」 | 直接 `exit()` |
-| 点网格空白处 | 编辑态时在首页 `Stack` 的**最底层**铺一张全屏 `GestureDetector(behavior: opaque)` |
+| 点网格空白处 | 编辑态时在 `Stack` 的**祖先**挂一个 `GestureDetector`，`onTap: editing ? exit : null` |
 | 返回键 | `PopScope(canPop: !editing)`，仅编辑态时拦截 |
 
-退出层放在 `Stack` 最底层而不是最上层，靠的是 Flutter 的命中测试会穿透空白区域：`RenderBox.hitTestSelf()` 默认返回 `false`，所以 `CustomScrollView` 里没有子元素的区域、以及布局函数留下的半行空位都不会吃掉这一次点击，它会落到下面的退出层。磁贴、编辑条、猫咪头像自己带手势，会正常拦住点击，不会误触发退出。
+**退出层必须是祖先，不能是 `Stack` 最底层的兄弟节点。** 最初的设计是「铺在 `Stack` 最底层，靠命中测试穿透空白区」，实测在本 Flutter 版本上那一层收不到任何点击——`ScrollView.hitTestBehavior` 默认就是 `HitTestBehavior.opaque`（`scrollable.dart:136`，文档明写「prevents targets behind this Scrollable from receiving events」），而 `CustomScrollView` 铺满整页；`RenderStack.defaultHitTestChildren` 在第一个报命中的子节点上就 return，排在它下面的兄弟根本不参与命中测试。把 `CustomScrollView` 改成 `deferToChild` 能让退出层收到点击，但同时会让「从空白处拖动滚动页面」失效（滚动手势同样要靠 `Scrollable` 在命中链上），是用一个真实回归换一条退出路径，不可取。
 
-**实现时注意不要给退出层套 `IgnorePointer`，也不要在它上方压一层不透明的 `Container`**，两者都会破坏这条穿透链。
+祖先方案成立的依据是手势竞技场的顺序：祖先的识别器最后进场，任何更深的识别器都赢在它前面。磁贴的 `CreamCard` 始终挂着 `onTapDown`/`onTapUp`，所以点磁贴是磁贴赢；「完成」按钮、猫咪头像同理；只有谁都不接的空白处才轮到退出层。
+
+**这一层必须常驻、只切 `onTap`，不能按 `editing` 增删。** 否则长按抬起磁贴的那一帧网格之上多一层 widget，会改变 Element 身份、导致 `LongPressDraggable` 的 State 被 dispose，那一次拖拽被静默丢掉。
+
+顺带纠正一处最初的错误前提：猫名那行文字**不会**让点击穿透——`RenderParagraph.hitTestSelf` 恒返回 true（`rendering/paragraph.dart:824`），文字是吃点击的。
+
 
 ### 2.4 抽屉
 
