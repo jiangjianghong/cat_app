@@ -50,7 +50,10 @@ class TileEditMode extends Notifier<bool> {
   @override
   bool build() {
     // 切猫时自动退出：否则会拿着 A 猫的编辑态操作 B 猫的磁贴。
-    ref.listen(selectedCatIdProvider, (String? _, String? __) => state = false);
+    // 显式写出 <String?>，否则 analyzer 推断 StateT 失败（could_not_infer）。
+    ref.listen<String?>(selectedCatIdProvider, (String? _, String? _) {
+      state = false;
+    });
     return false;
   }
 

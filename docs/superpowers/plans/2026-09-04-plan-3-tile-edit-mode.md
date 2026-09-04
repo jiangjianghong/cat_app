@@ -24,6 +24,11 @@
 - 循环动画（抖动）必须包 `RepaintBoundary`，且由**单个** `AnimationController` 驱动全部磁贴。
 - `MediaQuery.disableAnimations` 为真时：抖动不播、位移改 `AppDurations.micro` 线性、删除只淡出。
 - 所有新增行为先写一个会失败的测试，确认失败原因后再写最小实现。
+- 回调参数用 Dart 3 的 wildcard `_`，多个未用参数都写成 `_`（不要 `__`）——`unnecessary_underscores` 会报。
+- `ref.listen` 监听可空状态的 provider 时必须显式写类型参数（如 `ref.listen<String?>`），否则 analyzer 报 `could_not_infer`。CFE 比 analyzer 宽松，只跑测试发现不了这类 error。
+- **`overrides:` 列表不要写 `<Override>` 类型标注。** 本项目解析到的 riverpod 里 `Override` 不是可用类型（实测 `non_type_as_type_argument`）；全仓库既有测试一律写裸列表字面量。
+- **`num.clamp(int, double)` 的静态返回类型是 `num`**，喂给 `double` 参数在 `strict-casts` 下编译不过。三个参数要同为 double：写 `.clamp(0.0, 1.1)` 而不是 `.clamp(0, 1.1)`。
+- **凡是要 `pumpAndSettle()` 的 widget 测试，必须用内存库覆盖 `databaseProvider`**（`createTestDatabase()`，见 `test/helpers/test_db.dart`）。裸 `ProviderScope` 下 `tileStateProvider` 返回 null，`TileContent` 会渲染带 shimmer 的骨架，那是 `repeat()` 的无限动画，`pumpAndSettle` 必然超时；空内存库会收敛到 `TileEmpty`（纯文本、零动画）。
 - 本阶段不做：磁贴新增（抽屉已负责）、跨猫拖拽、磁贴分组、删除的 Undo、设置页「减弱动画」开关、抽屉的两项动画补齐。
 
 ---
@@ -382,7 +387,7 @@ int insertionIndexFor({
 
 Run: `flutter test test/features/tile_layout_test.dart`
 
-Expected: PASS，11 个测试全绿。
+Expected: PASS，10 个测试全绿。
 
 Run: `flutter analyze`
 
@@ -434,7 +439,7 @@ void main() {
 
   test('切猫时自动退出编辑态', () {
     // 先建立订阅，否则 provider 不会被初始化、listener 也不会挂上。
-    container.listen(tileEditModeProvider, (bool? _, bool __) {});
+    container.listen(tileEditModeProvider, (bool? _, bool _) {});
     container.read(tileEditModeProvider.notifier).enter();
     expect(container.read(tileEditModeProvider), isTrue);
 
@@ -477,7 +482,11 @@ class TileEditMode extends Notifier<bool> {
   bool build() {
     // 切猫时自动退出。放在这里而不是 UI 侧，是为了不依赖某个 widget
     // 「记得」做这件事。
-    ref.listen(selectedCatIdProvider, (String? _, String? __) {
+    //
+    // 显式写出 `<String?>`：选中 id 本身可空，让 listen 去推断会因为
+    // `StateT?` 与 `String?` 撞在一起而失败（analyzer 报 could_not_infer，
+    // error 级；CFE 比 analyzer 宽松，光跑测试发现不了）。
+    ref.listen<String?>(selectedCatIdProvider, (String? _, String? _) {
       state = false;
     });
     return false;
@@ -547,7 +556,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: <Override>[hapticsProvider.overrideWithValue(haptics)],
+        overrides: [hapticsProvider.overrideWithValue(haptics)],
         child: MaterialApp(
           home: Scaffold(
             body: WheelPicker(
@@ -813,12 +822,23 @@ class _SlotTransitionState extends State<SlotTransition>
   late final AnimationController _spring =
       AnimationController.unbounded(vsync: this, value: 1);
 
-  late Rect _from = widget.from ?? widget.rect;
-  late Rect _to = widget.rect;
+  late Rect _from;
+  late Rect _to;
+
+  /// 此刻真正占据的矩形。
+  ///
+  /// 停下后直接返回 [_to] 而不是继续插值：[SpringSimulation.isDone] 留了
+  /// 1e-3 的收敛容差，插值结果会永远差零点几个像素，而落位必须是准的。
+  /// `isAnimating` 在最后一 tick 就已经是 false——`AnimationController._tick`
+  /// 里 `stop()` 排在 `notifyListeners()` 之前，所以不多花一帧。
+  Rect get _current =>
+      _spring.isAnimating ? Rect.lerp(_from, _to, _spring.value)! : _to;
 
   @override
   void initState() {
     super.initState();
+    _to = widget.rect;
+    _from = widget.from ?? widget.rect;
     // 首帧：给了 from 就从 from 弹向 rect，否则直接吸附、不播入场动画。
     if (widget.from != null) _run();
   }
@@ -832,9 +852,12 @@ class _SlotTransitionState extends State<SlotTransition>
     super.didUpdateWidget(old);
     if (old.rect == widget.rect && old.from == widget.from) return;
 
-    // 从「当前实际位置」而不是旧的目标位置起步：连续换位时不会回跳。
-    _from = Rect.lerp(_from, _to, _spring.value.clamp(0, 1))!;
-    if (widget.from != null && widget.from != old.from) _from = widget.from!;
+    // 起点取「当前实际位置」而不是旧的目标位置：连续换位时不会回跳。
+    // 不要 clamp 到 [0,1]——过冲阶段（value ≈ 1.02）clamp 会把起点算成
+    // 目标位置，而磁贴其实已经越过去了，接着走就会看到一次回跳。
+    // from 这一帧才给出时以它为准；从有变无也走 _current。
+    final Rect? handoff = widget.from != old.from ? widget.from : null;
+    _from = handoff ?? _current;
     _to = widget.rect;
     _run();
   }
@@ -861,7 +884,7 @@ class _SlotTransitionState extends State<SlotTransition>
     return AnimatedBuilder(
       animation: _spring,
       builder: (BuildContext context, Widget? child) => Positioned.fromRect(
-        rect: Rect.lerp(_from, _to, _spring.value)!,
+        rect: _current,
         child: child!,
       ),
       child: widget.child,
@@ -1377,7 +1400,7 @@ class _RemoveButtonState extends State<_RemoveButton>
     return AnimatedBuilder(
       animation: _in,
       builder: (BuildContext context, Widget? child) =>
-          Transform.scale(scale: _in.value.clamp(0, 1.1), child: child),
+          Transform.scale(scale: _in.value.clamp(0.0, 1.1), child: child),
       child: Semantics(
         label: '移除磁贴',
         button: true,
@@ -1534,6 +1557,11 @@ git commit -m "feat: add edit mode bar"
 
 测试直接挂 `TileGrid` 而不是整个 `CatApp`：拖拽与落库需要真实数据库和真实 provider 图，但不需要首页的其余部分。首页接线的验证留给 Task 8。
 
+**本 task 必须顺手处理的两件事（Task 5 交接时留下的）：**
+
+1. **删掉 `tile_grid.dart` 里原有的 `TileRecordOpener` typedef。** Task 5 已把这个 typedef 放进 `tile_card.dart`，现在两处各有一份。本 task 是全文替换 `tile_grid.dart`，替换后必须只保留 `export 'tile_card.dart' show TileRecordOpener;`——否则 `tile_grid.dart` 同时声明并 re-export 同名类型，`home_page.dart` 的引用会歧义。
+2. **把 ✕ 的命中区扩到至少 24×24。** 现在 `_RemoveButton` 视觉直径约 22px 且 `Positioned(top: -6, right: -6)` 有 6px 探到磁贴外面；`RenderBox.hitTest` 先做 `size.contains`，探出去那部分点不到，有效命中区只有约 16×16，低于 WCAG 2.2 的 24×24 最小目标尺寸——而删除是不可逆操作，点不准的代价是误删或反复戳。**做法：圆圈的视觉位置和尺寸不动**，在 `_RemoveButton` 外层包一个 32×32 的透明 `SizedBox` 并让圆圈居中，使落在磁贴内的有效区达到 26×26。在 `test/features/tile_card_test.dart` 补一条断言：`tester.getSize(find.byType(_RemoveButton) 的可命中祖先)` 不小于 24×24，或更直接地断言点击圆圈边缘 10px 处仍能触发 `onRemove`。
+
 - [ ] **Step 1: 写会失败的测试**
 
 创建 `test/features/tile_edit_mode_test.dart`：
@@ -1582,12 +1610,12 @@ void main() {
   /// 种子给每只猫 4 块磁贴：体重 wide + 体内驱虫/洗澡/疫苗 small，共 5 格。
   Future<void> pumpGrid(
     WidgetTester tester, {
-    List<Override> extraOverrides = const <Override>[],
+    Haptics? haptics,
   }) async {
     container = ProviderContainer(
-      overrides: <Override>[
+      overrides: [
         databaseProvider.overrideWithValue(db),
-        ...extraOverrides,
+        if (haptics != null) hapticsProvider.overrideWithValue(haptics),
       ],
     );
     addTearDown(container.dispose);
@@ -1725,10 +1753,7 @@ void main() {
 ```dart
   testWidgets('拖拽每换一次位就触发一次触觉反馈', (WidgetTester tester) async {
     final FakeHaptics haptics = FakeHaptics();
-    await pumpGrid(
-      tester,
-      extraOverrides: <Override>[hapticsProvider.overrideWithValue(haptics)],
-    );
+    await pumpGrid(tester, haptics: haptics);
 
     final Offset start = tester.getCenter(find.byType(TileCard).first);
     final Offset end = tester.getCenter(find.byType(TileCard).last);
@@ -2321,6 +2346,8 @@ class _HomeScaffold extends ConsumerWidget {
 ```
 
 `_content(context)` 就是原来那棵 `CustomScrollView`，整段原样搬进一个私有方法，内容不变。
+
+**不要给 `EditModeBar` 再包一层 `SafeArea`。** `home_page.dart` 现有结构已经是 `body: SafeArea(child: Stack(...))`，编辑条作为该 `Stack` 的子节点本就在安全区内，再包一层会得到双倍顶部内距。
 
 `home_page.dart` 顶部补两行 import：
 
