@@ -27,7 +27,7 @@
 - 回调参数用 Dart 3 的 wildcard `_`，多个未用参数都写成 `_`（不要 `__`）——`unnecessary_underscores` 会报。
 - `ref.listen` 监听可空状态的 provider 时必须显式写类型参数（如 `ref.listen<String?>`），否则 analyzer 报 `could_not_infer`。CFE 比 analyzer 宽松，只跑测试发现不了这类 error。
 - **`overrides:` 列表不要写 `<Override>` 类型标注。** 本项目解析到的 riverpod 里 `Override` 不是可用类型（实测 `non_type_as_type_argument`）；全仓库既有测试一律写裸列表字面量。
-- **`num.clamp(int, double)` 的静态返回类型是 `num`**，喂给 `double` 参数在 `strict-casts` 下编译不过。三个参数要同为 double：写 `.clamp(0.0, 1.1)` 而不是 `.clamp(0, 1.1)`。
+- **`double` 没有覆写 `clamp`，`num.clamp(num, num)` 静态返回 `num`。** 风格上统一写 `.clamp(0.0, 1.1)`。准确的边界（探针实测）：int **字面量**形式 `.clamp(0, 1.1)` 其实编译得过（clamp 有推断特例把字面量转成 `0.0`）；非字面量才报，如 `const int lo = 0; v.clamp(lo, 1.1)` → `invalid_assignment`。**与 `strict-casts` 无关**，去掉该选项照样报。
 - **`pumpAndSettle()` 有两个无限动画雷区，都在 `tile_content.dart` 里：**
   - `state == null` 走 `_Skeleton`（`tile_content.dart:69`），里面是 `.animate(onPlay: (c) => c.repeat()).shimmer(...)`（`:93`）。所以要 `pumpAndSettle` 的测试**必须用内存库覆盖 `databaseProvider`**（`createTestDatabase()`，见 `test/helpers/test_db.dart`）；空库会收敛到静态的 `TileEmpty`（`tile_state.dart:78` → `tile_content.dart:100-117`，纯 `Text`、零 controller）。
   - **`TileCountdown` 且 `isOverdue` 时**（`tile_content.dart:226-236`）label 挂了 `.animate(onPlay: (c) => c.repeat(reverse: true)).fade(...)`，同样无限。**内存库解决不了这个**——种子数据里第一只猫的疫苗就是逾期的，默认磁贴又含疫苗，所以任何用 `seedIfEmpty()` 且渲染完整网格的测试都不能用 `pumpAndSettle`。
@@ -955,7 +955,7 @@ git commit -m "feat: add spring slot transition"
 **Interfaces:**
 
 ```dart
-class TileCard extends ConsumerWidget {
+class TileCard extends ConsumerStatefulWidget {
   const TileCard({
     required this.tile,
     required this.accent,
@@ -1577,6 +1577,10 @@ git commit -m "feat: add edit mode bar"
 2. **把 ✕ 的命中区扩到至少 24×24。** 现在 `_RemoveButton` 视觉直径约 22px 且 `Positioned(top: -6, right: -6)` 有 6px 探到磁贴外面；`RenderBox.hitTest` 先做 `size.contains`，探出去那部分点不到，有效命中区只有约 16×16，低于 WCAG 2.2 的 24×24 最小目标尺寸——而删除是不可逆操作，点不准的代价是误删或反复戳。**做法：圆圈的视觉位置和尺寸不动**，在 `_RemoveButton` 外层包一个 32×32 的透明 `SizedBox` 并让圆圈居中，使落在磁贴内的有效区达到 26×26。在 `test/features/tile_card_test.dart` 补一条断言：`tester.getSize(find.byType(_RemoveButton) 的可命中祖先)` 不小于 24×24，或更直接地断言点击圆圈边缘 10px 处仍能触发 `onRemove`。
 
 3. **`_order` 必须是可增删的 list。** `knownTiles` 返回 `toList(growable: false)`，直接在它上面 `insert` / `removeAt` 会在运行时抛 `UnsupportedError`，编译期发现不了。`_sync` 里必须再 `.toList()` 拷一份（计划给的代码已经这么写了，改的时候别把它简化掉）。
+
+4. **给 ✕ 加防重入闸。** `_RemoveButton` 在 `Stack` 里是 `card` 的兄弟（`tile_card.dart:169-182`），不在 `_exit` 的 `AnimatedBuilder` 内，所以离场那 240ms 里它仍是原尺寸、仍可点；连点两次会拿到两个 `TickerFuture`、`onRemove` 触发两次。在 `_remove()` 开头加 `if (_exit.isAnimating || _exit.isCompleted) return;`，落库那侧也做成幂等。
+
+5. **绝对不要给 ✕ 的 `Transform.scale` 加 `transformHitTests: false`。** 看似修「scale≈0 时点不到」，实际会让 `tile_card_test.dart` 第 4 条挂掉：✕ 进场是 `scale 0→1` 弹簧，`Transform.scale` 默认 `transformHitTests: true`，测试靠 `pumpCard` 先 pump 200ms 让 scale 接近 1 才 tap 得中。默认行为是那条测试成立的前提。（这也是为什么挂载必须 pump 约 200ms 而不是一帧——只 `pump()` 一次时 scale≈0，tap 会 miss。）
 
 - [ ] **Step 1: 写会失败的测试**
 
