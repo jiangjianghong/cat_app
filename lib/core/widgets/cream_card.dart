@@ -15,6 +15,7 @@ class CreamCard extends StatefulWidget {
     required this.child,
     this.onTap,
     this.onLongPress,
+    this.onDoubleTap,
     this.padding = const EdgeInsets.all(16),
     this.color,
     super.key,
@@ -23,6 +24,7 @@ class CreamCard extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onDoubleTap;
   final EdgeInsetsGeometry padding;
   final Color? color;
 
@@ -70,6 +72,9 @@ class _CreamCardState extends State<CreamCard>
       onTapCancel: _up,
       onTap: widget.onTap,
       onLongPress: widget.onLongPress,
+      // 双击必须挂在同一个 GestureDetector 上：单个识别器组内部会自行协调
+      // tap 与 doubleTap，套两层则两个识别器进同一竞技场互抢，双击可能永远不触发。
+      onDoubleTap: widget.onDoubleTap,
       child: AnimatedBuilder(
         animation: _scale,
         builder: (BuildContext context, Widget? child) => Transform.scale(
