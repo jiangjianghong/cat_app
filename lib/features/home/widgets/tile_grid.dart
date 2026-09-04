@@ -16,9 +16,6 @@ import 'slot_transition.dart';
 import 'tile_card.dart';
 import 'tile_layout.dart';
 
-/// 类型本身住在 tile_card.dart；这里转出去，让 home_page.dart 的 import 不用改。
-export 'tile_card.dart' show TileRecordOpener;
-
 /// 首页磁贴网格。2 列，wide 占满一行、small 占半行。
 ///
 /// 用 Stack + [SlotTransition] 而不是 Wrap：布局由 [layoutTiles] 这个纯函数
@@ -73,11 +70,13 @@ class _TileGridState extends ConsumerState<TileGrid>
     if (_dragIndex != null || _removing.isNotEmpty) return;
     // 必须可增删：拖拽换位靠 insert/removeAt 就地改这个列表。
     final List<Tile> next = knownTiles(fromDb).toList();
-    if (_sameOrder(next, _order)) return;
+    if (_sameLayoutInput(next, _order)) return;
     _order = next;
   }
 
-  static bool _sameOrder(List<Tile> a, List<Tile> b) {
+  /// 布局输入变没变。比 id 也比 size——`layoutTiles` 两个都吃，只比顺序会
+  /// 漏掉「尺寸改了、顺序没动」这一类变化。
+  static bool _sameLayoutInput(List<Tile> a, List<Tile> b) {
     if (a.length != b.length) return false;
     for (int i = 0; i < a.length; i++) {
       if (a[i].id != b[i].id || a[i].size != b[i].size) return false;
@@ -86,9 +85,6 @@ class _TileGridState extends ConsumerState<TileGrid>
   }
 
   void _onDragStarted(int index) {
-    // 关了动效就别让 controller 空转：TileCard 在 reduceMotion 下根本不挂
-    // 抖动那一层，转了没人看，只是白烧帧。
-    if (!MediaQuery.disableAnimationsOf(context)) _jiggle.repeat();
     ref.read(tileEditModeProvider.notifier).enter();
     ref.read(hapticsProvider).selectionClick();
     setState(() {
@@ -120,7 +116,13 @@ class _TileGridState extends ConsumerState<TileGrid>
     ref.read(hapticsProvider).selectionClick();
   }
 
-  Future<void> _onDragEnd(DraggableDetails details, Size size) async {
+  /// 落位并落库。[globalTopLeft] 是 feedback 松手时的全局左上角。
+  ///
+  /// 挂在 `onDraggableCanceled` 而不是 `onDragEnd` 上，所以这里要自己判
+  /// mounted——前者不带 Flutter 的 mounted 守卫，理由见调用点。
+  Future<void> _onDragEnd(Offset globalTopLeft, Size size) async {
+    if (!mounted) return;
+
     final int? from = _dragIndex;
     final List<String> ids = _order.map((Tile t) => t.id).toList();
 
@@ -129,7 +131,7 @@ class _TileGridState extends ConsumerState<TileGrid>
       // 从手指离开的位置弹回格子，避免 feedback 原地消失、真磁贴在别处
       // 闪现的接缝。
       _dropId = from == null ? null : _order[from].id;
-      _dropFrom = from == null ? null : _toLocalRect(details.offset, size);
+      _dropFrom = from == null ? null : _toLocalRect(globalTopLeft, size);
     });
 
     try {
@@ -144,8 +146,8 @@ class _TileGridState extends ConsumerState<TileGrid>
 
   /// 把 feedback 落下时的全局左上角换成网格局部矩形。
   ///
-  /// `DraggableDetails.offset` 是全局坐标，而 [SlotTransition] 吃的是
-  /// layoutTiles 算出的局部 rect——不换算的话磁贴会从屏幕左上角那边飞过来。
+  /// 拖拽结束回调给的是全局坐标，而 [SlotTransition] 吃的是 layoutTiles
+  /// 算出的局部 rect——不换算的话磁贴会从屏幕左上角那边飞过来。
   /// 尺寸用格子自己的尺寸而非 0：feedback 松手时是满尺寸的，从一个点长大
   /// 反而多出一次缩放。
   Rect? _toLocalRect(Offset globalTopLeft, Size size) {
@@ -155,24 +157,32 @@ class _TileGridState extends ConsumerState<TileGrid>
   }
 
   /// TileCard 已经播完离场动画才会调到这里。
-  Future<void> _remove(Tile tile) async {
+  ///
+  /// 返回「落库成功了没」。返回 false 时 TileCard 会把已经缩到 0 的磁贴还原
+  /// 成可见：这里若只弹个 toast 就走，格子里会留下一块看不见却占位的磁贴。
+  Future<bool> _remove(Tile tile) async {
     final RecordType? type = RecordType.fromStorageKey(tile.recordType);
-    if (type == null) return;
+    if (type == null) return false;
 
     _removing.add(tile.id);
     try {
       await ref.read(tileRepositoryProvider).remove(widget.catId, type);
+    } catch (_) {
+      // 与 reorder 失败同一套标准：不假装成功。
+      if (mounted) _toast('移除没保存成功');
+      return false;
     } finally {
       _removing.remove(tile.id);
     }
-    if (!mounted) return;
+    if (!mounted) return true;
 
     // 一块不剩就没有可编辑的对象了，退出编辑态。这里读到的 _order 还是
     // 删除前的列表（_sync 被 _removing 挡着），所以判的是「原本只剩一块」。
+    // 抖动不用在这里停：exit() 会让 build 重新派生出「不抖」。
     if (_order.length <= 1) {
       ref.read(tileEditModeProvider.notifier).exit();
-      _jiggle.stop();
     }
+    return true;
   }
 
   Future<void> _toggleSize(Tile tile) async {
@@ -180,9 +190,16 @@ class _TileGridState extends ConsumerState<TileGrid>
         ? TileSize.small
         : TileSize.wide;
 
-    final bool ok = await ref
-        .read(tileRepositoryProvider)
-        .setSize(widget.catId, tile.id, next);
+    final bool ok;
+    try {
+      ok = await ref
+          .read(tileRepositoryProvider)
+          .setSize(widget.catId, tile.id, next);
+    } catch (_) {
+      // 「放不下」和「写库炸了」要分开提示：前者要用户先腾格子，后者重试就行。
+      if (mounted) _toast('尺寸没保存成功');
+      return;
+    }
 
     if (!mounted || ok) return;
     _toast('先移除一个');
@@ -207,7 +224,18 @@ class _TileGridState extends ConsumerState<TileGrid>
     // 只订阅 disableAnimations 这一个字段，页面尺寸变化不会重建整个网格。
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
 
-    if (!editing && _jiggle.isAnimating) _jiggle.stop();
+    // 抖动的启停只在这一处派生，不在进编辑态的入口命令式地开。命令式那版
+    // 只对「长按=拖拽开始」这一个入口成立，将来任何第二个入口都会出现
+    // 「进了编辑态但磁贴不抖」。
+    //
+    // 在 build 里调 repeat()/stop() 是安全的：两者都只发 status 通知，
+    // _startSimulation 直接写 _value 字段而不走 setter，不会 markNeedsBuild。
+    // reduceMotion 时不转：TileCard 在那种情况下根本不挂抖动层，转了没人看。
+    if (editing && !reduceMotion) {
+      if (!_jiggle.isAnimating) _jiggle.repeat();
+    } else if (_jiggle.isAnimating) {
+      _jiggle.stop();
+    }
 
     return fromDb.when(
       loading: () => const SizedBox(height: kTileHeight),
@@ -276,7 +304,17 @@ class _TileGridState extends ConsumerState<TileGrid>
       delay: kLongPressTimeout,
       onDragStarted: () => _onDragStarted(index),
       onDragUpdate: (DragUpdateDetails d) => _onDragUpdate(d, layout),
-      onDragEnd: (DraggableDetails d) => _onDragEnd(d, slot.rect.size),
+      // 用 onDraggableCanceled 而不是 onDragEnd：后者在 drag_target.dart:536
+      // 被包在 `if (mounted)` 里，拖拽期间 draggable 一旦被卸载就永远不回调，
+      // 于是 _dragIndex 永远清不掉、_sync 被永久挡死，页面从此显示上一只猫的
+      // 磁贴。卸载路径是现成的——拖拽中另一根手指点 CatSwitcher 换猫，新
+      // catId 的 tilesProvider 处于 loading，整个 Stack 被 SizedBox 换掉。
+      //
+      // onDraggableCanceled（:544-546）没有那道守卫；本项目一个 DragTarget
+      // 都没有，wasAccepted 恒为 false，所以它必定回调一次。给的 offset 与
+      // DraggableDetails.offset 是同一个 _lastOffset（:981）。
+      onDraggableCanceled: (Velocity _, Offset offset) =>
+          _onDragEnd(offset, slot.rect.size),
       feedback: _Feedback(size: slot.rect.size, child: card),
       childWhenDragging: const SizedBox.shrink(),
       child: card,

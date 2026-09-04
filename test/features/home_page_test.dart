@@ -255,6 +255,24 @@ void main() {
     expect(find.byIcon(Icons.close), findsNothing);
   });
 
+  testWidgets('编辑态下点磁贴的内距区域不退出编辑态', (WidgetTester tester) async {
+    await pumpApp(tester);
+    await tester.longPress(find.text('体重'));
+    await settle(tester);
+    expect(find.byIcon(Icons.close), findsWidgets);
+
+    // CreamCard 的 16px 内距里没有任何子 widget，而 AnimatedContainer 的
+    // decoration 与 padding 都不参与命中测试。GestureDetector 若是默认的
+    // deferToChild，这一圈就是死点：点击穿到祖先退出层，误退出编辑态。规格
+    // 要的是「点磁贴本体不退出」，边缘也算本体。
+    final Rect card = tester.getRect(find.byType(TileCard).first);
+    await tester.tapAt(card.topLeft + const Offset(8, 8));
+    await settle(tester);
+
+    expect(find.byIcon(Icons.close), findsWidgets, reason: '还在编辑态');
+    expect(find.text('保存'), findsNothing, reason: '编辑态里单击不开弹窗');
+  });
+
   testWidgets('编辑态时抽屉把手淡出', (WidgetTester tester) async {
     await pumpApp(tester);
     final Finder panel = find.byKey(

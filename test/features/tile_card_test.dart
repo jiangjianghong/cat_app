@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:cat_app/core/widgets/cream_card.dart';
 import 'package:cat_app/data/db/database.dart';
 import 'package:cat_app/data/models/enums.dart';
 import 'package:cat_app/data/models/record_type.dart';
@@ -8,6 +11,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/test_db.dart';
+
+/// 卡片相对整块磁贴的绘制缩放，也就是离场动画此刻把它压到了多少。
+///
+/// 断言这个而不是 `find.byType(Transform)`：抖动层、✕、CreamCard 的按下回弹
+/// 各自都有一个 Transform，靠类型分不清是哪一个。取到 TileCard 的 Stack 为止，
+/// 路上只有离场缩放与抖动旋转。
+///
+/// 算的是 x 轴基向量的长度，不用 `Matrix4.getMaxScaleOnAxis()`：后者取三根轴里
+/// 最长的那根，而 `Transform.scale` 只缩 x/y，z 恒为 1——磁贴缩到 0 时它照样
+/// 返回 1，断言会永远为真。旋转不改变基向量长度，所以抖动不干扰。
+double exitScale(WidgetTester tester) {
+  final RenderBox card = tester.renderObject<RenderBox>(
+    find.byType(CreamCard),
+  );
+  final RenderBox stack = tester.renderObject<RenderBox>(
+    find.byType(TileCard),
+  );
+  final Matrix4 m = card.getTransformTo(stack);
+  return math.sqrt(
+    m.entry(0, 0) * m.entry(0, 0) + m.entry(1, 0) * m.entry(1, 0),
+  );
+}
 
 Tile makeTile(String recordType, {TileSize size = TileSize.small}) => Tile(
       id: 'tile-$recordType',
@@ -95,7 +120,7 @@ void main() {
         accent: const Color(0xFFE8A87C),
         editing: true,
         jiggle: j,
-        onRemove: () {},
+        onRemove: () async => true,
       ),
     );
 
@@ -112,7 +137,7 @@ void main() {
         editing: true,
         jiggle: j,
         reduceMotion: true,
-        onRemove: () {},
+        onRemove: () async => true,
       ),
     );
 
@@ -128,7 +153,7 @@ void main() {
         accent: const Color(0xFFE8A87C),
         editing: true,
         jiggle: j,
-        onRemove: () => removed = true,
+        onRemove: () async => removed = true,
       ),
     );
 
@@ -183,7 +208,7 @@ void main() {
         accent: const Color(0xFFE8A87C),
         editing: true,
         jiggle: j,
-        onRemove: () => removed = true,
+        onRemove: () async => removed = true,
       ),
     );
 
@@ -195,5 +220,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(removed, isTrue, reason: '点不准的代价是误删或反复戳');
+  });
+
+  testWidgets('onRemove 报落库失败时，磁贴还原成可见且能重试', (
+    WidgetTester tester,
+  ) async {
+    int calls = 0;
+    await pumpCard(
+      tester,
+      (Animation<double> j) => TileCard(
+        tile: makeTile('bath'),
+        accent: const Color(0xFFE8A87C),
+        editing: true,
+        jiggle: j,
+        onRemove: () async {
+          calls++;
+          return false;
+        },
+      ),
+    );
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    expect(calls, 1);
+    // 离场动画已经把磁贴缩到 0。落库失败若不还原，格子里就留着一块看不见却
+    // 占位的幽灵磁贴，而防重入守卫又挡住重试，只能靠切猫或重建页面自愈。
+    expect(exitScale(tester), closeTo(1, 0.01), reason: '磁贴要重新可见');
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(calls, 2, reason: '还原之后必须能再删一次');
   });
 }

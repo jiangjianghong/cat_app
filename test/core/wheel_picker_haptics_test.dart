@@ -4,15 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class FakeHaptics implements Haptics {
-  int clicks = 0;
-
-  @override
-  Future<void> selectionClick() async => clicks++;
-}
+import '../helpers/fake_haptics.dart';
 
 void main() {
-  testWidgets('没有显式传 haptics 时，滚筒从 hapticsProvider 取并每格触发一次',
+  testWidgets('滚筒从 hapticsProvider 取触觉，每滚过一格触发一次',
       (WidgetTester tester) async {
     final FakeHaptics haptics = FakeHaptics();
     int selected = 0;

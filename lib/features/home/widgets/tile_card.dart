@@ -31,9 +31,9 @@ const Key kJiggleKey = ValueKey<String>('tile-jiggle');
 
 /// 抖动相位。
 ///
-/// 取自 id 而非 `Random()`：对同一块磁贴稳定（每次进编辑态一致、可被测试
-/// 断言），块之间又互不同相。同相位会像机器，异相位才像活的。
-double jigglePhaseFor(String tileId) => (tileId.hashCode % 1000) / 1000;
+/// 取自 id 而非 `Random()`：对同一块磁贴稳定（每次进编辑态一致），块之间
+/// 又互不同相。同相位会像机器，异相位才像活的。
+double _jigglePhaseFor(String tileId) => (tileId.hashCode % 1000) / 1000;
 
 /// 首页的一块磁贴。
 ///
@@ -61,7 +61,10 @@ class TileCard extends ConsumerStatefulWidget {
   final TileRecordOpener? onOpenRecord;
 
   /// 离场动画播完后才回调，由父级去落库。
-  final VoidCallback? onRemove;
+  ///
+  /// 返回值是「落库成功了没」。返回 false 时本 widget 会把已经缩到 0 的磁贴
+  /// 还原成可见——不还原就会留下一块看不见却占着格子的幽灵磁贴。
+  final Future<bool> Function()? onRemove;
 
   final VoidCallback? onToggleSize;
   final bool reduceMotion;
@@ -94,7 +97,15 @@ class _TileCardState extends ConsumerState<TileCard>
     if (_exit.isAnimating || _exit.isCompleted) return;
     await _exit.forward();
     if (!mounted) return;
-    widget.onRemove?.call();
+
+    final Future<bool> Function()? onRemove = widget.onRemove;
+    if (onRemove == null) return;
+
+    // 落库失败就把磁贴还原成可见。丢掉这一步的话：动画已经缩到 0、格子还
+    // 被占着，而上面那道 _exit.isCompleted 守卫又挡住重试——用户面对的是
+    // 一块看不见却占位的幽灵磁贴，且零提示。
+    final bool saved = await onRemove();
+    if (!saved && mounted) await _exit.reverse();
   }
 
   void _open(RecordType type) {
@@ -145,7 +156,7 @@ class _TileCardState extends ConsumerState<TileCard>
                 math.sin(
                   2 *
                       math.pi *
-                      (widget.jiggle.value + jigglePhaseFor(widget.tile.id)),
+                      (widget.jiggle.value + _jigglePhaseFor(widget.tile.id)),
                 ),
             child: child,
           ),

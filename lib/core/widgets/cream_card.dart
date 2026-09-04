@@ -67,6 +67,11 @@ class _CreamCardState extends State<CreamCard>
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
 
     return GestureDetector(
+      // 卡片内距那一圈没有子 widget，而 AnimatedContainer 的 decoration 与
+      // padding 都不参与命中测试——默认的 deferToChild 会让整圈边缘变成死点，
+      // 点击穿到祖先去。首页编辑态里那个祖先正好是「点空白处退出」的退出层，
+      // 于是点磁贴边缘会误退出编辑态。
+      behavior: HitTestBehavior.opaque,
       onTapDown: _down,
       onTapUp: (_) => _up(),
       onTapCancel: _up,

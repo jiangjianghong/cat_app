@@ -8,8 +8,9 @@ import '../../../core/theme/motion.dart';
 ///
 /// 不用 `AnimatedPositioned`：它只吃 `Curve`，而规格把 `spring` 明确
 /// 指给了「磁贴落位」。这里用一个 0→1 的 unbounded controller 配
-/// [SpringSimulation]，再 `Rect.lerp`——欠阻尼会让 value 过冲到 1.02
-/// 左右，`Rect.lerp` 在 t > 1 时正常外插，果冻感就出来了。
+/// [SpringSimulation]，再 `Rect.lerp`——欠阻尼会让 value 过冲到 1.06
+/// 左右（ζ = 26 / (2√380) ≈ 0.67，阶跃过冲 exp(−πζ/√(1−ζ²)) ≈ 6%），
+/// `Rect.lerp` 在 t > 1 时正常外插，果冻感就出来了。
 class SlotTransition extends StatefulWidget {
   const SlotTransition({
     required this.rect,

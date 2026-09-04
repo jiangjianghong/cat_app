@@ -9,7 +9,6 @@ class WheelPicker extends ConsumerStatefulWidget {
     required this.value,
     required this.onChanged,
     required this.label,
-    this.haptics,
     super.key,
   });
 
@@ -17,10 +16,6 @@ class WheelPicker extends ConsumerStatefulWidget {
   final int value;
   final ValueChanged<int> onChanged;
   final String label;
-
-  /// 显式传入的 haptics 优先，未传时兜到 provider——这样直接构造本 widget 的
-  /// widget 测试不必套 ProviderScope。
-  final Haptics? haptics;
 
   @override
   ConsumerState<WheelPicker> createState() => _WheelPickerState();
@@ -61,8 +56,7 @@ class _WheelPickerState extends ConsumerState<WheelPicker> {
           magnification: 1.25,
           onSelectedItemChanged: (int index) {
             widget.onChanged(index);
-            final Haptics haptics = widget.haptics ?? ref.read(hapticsProvider);
-            haptics.selectionClick();
+            ref.read(hapticsProvider).selectionClick();
           },
           childDelegate: ListWheelChildLoopingListDelegate(
             children: <Widget>[
