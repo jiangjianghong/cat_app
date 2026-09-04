@@ -37,7 +37,10 @@
 - **`kLongPressTimeout` 不在 `material.dart` 的 re-export 里**，要 `import 'package:flutter/gestures.dart'`。
 - **进入编辑态的那一帧不要立刻 tap ✕。** ✕ 进场是 `scale 0→1` 弹簧且 `transformHitTests` 默认为 true，长按后只 `pump()` 一帧时 scale≈0，tap 必然打空。先 settle 再点。
 - **入场错峰的 `.animate()` 包装层必须常驻，不能按 `editing` 切换。** 长按抬起磁贴的同一帧就进编辑态，若此时 `Positioned` 下的子 widget 从 `Animate` 变成 `LongPressDraggable`，`Widget.canUpdate` 不成立 → 旧 Element 整棵 deactivate → Draggable 的 State 被 dispose，而 Flutter 的 `_startDrag` 把 `onDragUpdate` / `onDragEnd` 都包在 `if (mounted)` 里（`drag_target.dart:522-528`），**拖拽被静默丢掉**，表现就是「拖了但顺序没变」，且 `_dragIndex` 永远清不掉、`_sync` 从此被挡死。flutter_animate 4.5.2 的 `_AnimateState.didUpdateWidget`（`animate.dart:294-306`）只在 `controller` / `_duration` 变化时重播、`delay` 变不重播，所以常驻不会导致重排时又淡入一遍。
-- **`DraggableDetails.offset` 是全局坐标**（`drag_target.dart:589-591`），而布局函数算出的 `Rect` 是网格局部坐标。当落位起点用之前必须 `globalToLocal`，否则真机上磁贴会从屏幕左上方飞过来（测试里网格恰在 (0,0) 会掩盖这个 bug）。
+- **`DraggableDetails.offset` 是全局坐标**（`drag_target.dart:589-591`），而布局函数算出的 `Rect` 是网格局部坐标。当落位起点用之前必须 `globalToLocal`，否则真机上磁贴会从屏幕左上方飞过来（测试里网格恰在 (0,0) 会掩盖这个 bug）。现在实际挂的回调是 `onDraggableCanceled`（见下一条），它给的 `offset` 与 `DraggableDetails.offset` 是同一个 `_lastOffset`（`drag_target.dart:981`），同样要转。
+- **拖拽结束要挂 `onDraggableCanceled` 而不是 `onDragEnd`。** `onDragEnd` 带 mounted 守卫（`drag_target.dart:536`），拖拽期间 draggable 被卸载（例如拖到一半另一根手指切猫，`tilesProvider` 进 `AsyncLoading`、loading 分支把整个 `Stack` 换掉）就永远不回调，于是 `_dragIndex` 恒非 null、`_sync` 永久被挡死，页面卡在上一只猫的磁贴上。`onDraggableCanceled`（`:544-546`）**不带** mounted 守卫；本项目没有任何 `DragTarget`，`wasAccepted` 恒 false，所以它必定回调一次。配套在方法体开头加 `if (!mounted) return;`。
+- **`Matrix4.getMaxScaleOnAxis()` 是个假绿陷阱**：它取三根轴里最长的那根，而 `Transform.scale` 只缩 x/y、z 恒为 1，所以 `Transform.scale(0)` 用它读出来仍是 1。要断言「缩到看不见了」得自己算 x 轴基向量长度。
+- **断言 draggable 是否已卸载，不能用 `find.byType(TileCard)`**：拖拽 feedback 本身就是一块 `TileCard`，住在 Overlay 里、不随网格卸载。要断言 `find.byType(LongPressDraggable<String>)`。
 - **扩命中区光包 `SizedBox` 没用**：`GestureDetector` 默认 `deferToChild`，透明区域不算命中，必须同时给 `behavior: HitTestBehavior.opaque`。
 - 本阶段不做：磁贴新增（抽屉已负责）、跨猫拖拽、磁贴分组、删除的 Undo、设置页「减弱动画」开关、抽屉的两项动画补齐。
 
