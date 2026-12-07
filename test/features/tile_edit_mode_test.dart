@@ -158,16 +158,15 @@ void main() {
     await gesture.up();
     await settle(tester);
 
-    expect(
-      await orderedTypes(tester),
-      <String>['dewormInternal', 'bath', 'vaccine', 'weight'],
-      reason: '拖到最后一位就该排到最后一位',
-    );
+    expect(await orderedTypes(tester), <String>[
+      'dewormInternal',
+      'bath',
+      'vaccine',
+      'weight',
+    ], reason: '拖到最后一位就该排到最后一位');
   });
 
-  testWidgets('点 ✕ 后磁贴被软删除，且能从抽屉重新加回来', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('点 ✕ 后磁贴被软删除，且能从抽屉重新加回来', (WidgetTester tester) async {
     await pumpGrid(tester);
     await enterEditMode(tester);
 
@@ -307,11 +306,10 @@ void main() {
   // 挡死，页面从此显示上一只猫的磁贴，直到用户再拖一次。卸载路径是现成的：
   // 拖拽中换猫 → 新 catId 的 tilesProvider 处于 loading → 整个 Stack 被
   // SizedBox 换掉。
-  testWidgets('拖拽中 draggable 被卸载，松手后仍能采纳新猫的数据', (
-    WidgetTester tester,
-  ) async {
-    final List<Cat> cats =
-        (await tester.runAsync(() => CatRepository(db).watchAll().first))!;
+  testWidgets('拖拽中切猫保留旧批次并禁用交互，松手后采纳新猫数据', (WidgetTester tester) async {
+    final List<Cat> cats = (await tester.runAsync(
+      () => CatRepository(db).watchAll().first,
+    ))!;
     final String otherId = cats.firstWhere((Cat c) => c.id != catId).id;
     // 两只猫的默认磁贴一模一样，先把第二只猫削到 2 块，「采纳了新数据」才有
     // 能断言的差别。
@@ -343,12 +341,20 @@ void main() {
 
     switchCat(() => shown = otherId);
     await tester.pump();
-    // 断言 draggable 而不是 TileCard：拖拽中的 feedback 也是一块 TileCard，
-    // 它住在 Overlay 里，不随网格一起卸载。
+    // Keep the completed old batch mounted until the next cat's values are all
+    // ready. The old feedback is separate, and cannot reorder the next cat.
     expect(
       find.byType(LongPressDraggable<String>),
-      findsNothing,
-      reason: 'draggable 确实被卸载了',
+      findsNWidgets(4),
+      reason: '加载期间保留整批旧磁贴',
+    );
+    expect(
+      tester
+          .widgetList<LongPressDraggable<String>>(
+            find.byType(LongPressDraggable<String>),
+          )
+          .every((draggable) => draggable.maxSimultaneousDrags == 0),
+      isTrue,
     );
 
     await gesture.up();
@@ -365,11 +371,7 @@ void main() {
     await settle(tester);
 
     expect(find.text('移除没保存成功'), findsOneWidget);
-    expect(
-      await orderedTypes(tester),
-      contains('weight'),
-      reason: '没删成功就还在库里',
-    );
+    expect(await orderedTypes(tester), contains('weight'), reason: '没删成功就还在库里');
     expect(find.byType(TileCard), findsNWidgets(4));
   });
 
@@ -393,9 +395,7 @@ void main() {
     );
   });
 
-  testWidgets('抖动只由编辑态派生：不经长按进编辑态也会抖', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('抖动只由编辑态派生：不经长按进编辑态也会抖', (WidgetTester tester) async {
     await pumpGrid(tester);
     expect(find.byKey(kJiggleKey), findsNothing);
 
@@ -417,9 +417,7 @@ void main() {
 /// 取全部四块：每块相位不同，只看一块有概率在两次采样上撞出同一个正弦值。
 /// 相对 [TileGrid] 取变换而不是相对根，免得把设备像素比也乘进来。
 List<double> jiggleSins(WidgetTester tester) {
-  final RenderBox grid = tester.renderObject<RenderBox>(
-    find.byType(TileGrid),
-  );
+  final RenderBox grid = tester.renderObject<RenderBox>(find.byType(TileGrid));
   return tester
       .renderObjectList<RenderBox>(find.byType(CreamCard))
       .map((RenderBox box) => box.getTransformTo(grid).entry(1, 0))

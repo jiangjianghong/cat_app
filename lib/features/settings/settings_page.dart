@@ -1,0 +1,676 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/theme/colors.dart';
+import '../../core/widgets/paw_toast.dart';
+import '../../data/models/history_range.dart';
+import '../../data/models/record_type.dart';
+import '../../data/providers.dart';
+import 'app_settings.dart';
+import 'backup_section.dart';
+
+class SettingsPage extends ConsumerWidget {
+  const SettingsPage({this.backupSectionBuilder, super.key});
+
+  final WidgetBuilder? backupSectionBuilder;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    final write = ref.watch(appSettingsWriteStateProvider);
+    final backupBusy = ref.watch(
+      backupUiStateProvider.select((state) => state.busy),
+    );
+    final value = settings.value ?? const AppSettings();
+    final controller = ref.read(appSettingsProvider.notifier);
+    final enabled =
+        settings.hasValue &&
+        !settings.isLoading &&
+        !settings.hasError &&
+        !write.busy;
+    final palette = CreamPalette.of(Theme.of(context).brightness);
+    return PopScope(
+      canPop: !backupBusy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('设置'),
+          leading: IconButton(
+            tooltip: '返回',
+            onPressed: backupBusy
+                ? null
+                : () {
+                    if (context.canPop()) {
+                      context.pop();
+                    } else {
+                      context.go('/');
+                    }
+                  },
+            icon: const Icon(Icons.arrow_back),
+          ),
+        ),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                children: [
+                  if (settings.isLoading)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: const Text('正在读取设置…'),
+                      ),
+                    ),
+                  if (settings.hasError)
+                    _SettingsNotice(
+                      message: '设置暂时读取失败，请重试',
+                      action: '重新读取',
+                      onAction: () => ref.invalidate(appSettingsProvider),
+                    ),
+                  if (write.busy)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: const Text('正在保存设置…'),
+                      ),
+                    ),
+                  if (write.error != null)
+                    _SettingsNotice(
+                      message: write.error!,
+                      action: '重试保存',
+                      onAction: write.busy ? null : controller.retryLastWrite,
+                    ),
+                  _SettingsSection(
+                    title: '外观与动效',
+                    children: [
+                      InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: '外观',
+                          border: const OutlineInputBorder(),
+                          enabled: enabled,
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<ThemeMode>(
+                            key: const ValueKey('settings-theme'),
+                            value: value.themeMode,
+                            isDense: true,
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(
+                                value: ThemeMode.system,
+                                child: Text('跟随系统'),
+                              ),
+                              DropdownMenuItem(
+                                value: ThemeMode.light,
+                                child: Text('浅色'),
+                              ),
+                              DropdownMenuItem(
+                                value: ThemeMode.dark,
+                                child: Text('深色'),
+                              ),
+                            ],
+                            onChanged: enabled
+                                ? (mode) {
+                                    if (mode != null) {
+                                      controller.setThemeMode(mode);
+                                    }
+                                  }
+                                : null,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('settings-reduce-motion'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('减弱动画'),
+                        subtitle: const Text('减少切换与反馈动效，同时遵循系统的减弱动画设置。'),
+                        value: value.reduceMotion,
+                        onChanged: enabled ? controller.setReduceMotion : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  _SettingsSection(
+                    title: '提醒',
+                    children: [
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('settings-system-notifications'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('系统通知'),
+                        subtitle: const Text('控制系统推送，应用内的提醒待办会继续显示。'),
+                        value: value.systemNotificationsEnabled,
+                        onChanged: enabled
+                            ? controller.setSystemNotificationsEnabled
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 16,
+                        runSpacing: 8,
+                        children: [
+                          const Text('通知时间'),
+                          OutlinedButton.icon(
+                            key: const ValueKey('settings-notification-time'),
+                            onPressed:
+                                enabled && value.systemNotificationsEnabled
+                                ? () => _pickTime(context, ref, value)
+                                : null,
+                            icon: const Icon(Icons.schedule, size: 18),
+                            label: Text(_formatTime(value)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '按设备本地时间提醒；开启系统通知后仍需授予系统权限。',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ListTile(
+                        key: const ValueKey('settings-manage-reminders'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('管理提醒规则'),
+                        subtitle: const Text('按猫咪设置外驱、内驱、疫苗等周期与通知权限'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => context.push('/reminders'),
+                      ),
+                      const Divider(height: 8),
+                      ListTile(
+                        key: const ValueKey('settings-default-intervals'),
+                        contentPadding: EdgeInsets.zero,
+                        enabled: enabled,
+                        title: const Text('默认护理周期模板'),
+                        subtitle: Text(
+                          _intervalTemplateSummary(value),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(Icons.tune_outlined),
+                        onTap: enabled
+                            ? () => _openDefaultIntervalsSheet(context)
+                            : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  _SettingsSection(
+                    title: '交互与偏好',
+                    children: [
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('settings-haptics'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('触觉反馈'),
+                        subtitle: const Text('滚动滚筒与拖拽磁贴时的轻触震动反馈。'),
+                        value: value.hapticsEnabled,
+                        onChanged: enabled
+                            ? controller.setHapticsEnabled
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: '默认趋势时间范围',
+                          border: const OutlineInputBorder(),
+                          enabled: enabled,
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<HistoryRange>(
+                            key: const ValueKey('settings-default-history-range'),
+                            value: value.defaultHistoryRange,
+                            isDense: true,
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(
+                                value: HistoryRange.days30,
+                                child: Text('最近 30 天'),
+                              ),
+                              DropdownMenuItem(
+                                value: HistoryRange.days90,
+                                child: Text('最近 90 天'),
+                              ),
+                              DropdownMenuItem(
+                                value: HistoryRange.all,
+                                child: Text('全部历史'),
+                              ),
+                            ],
+                            onChanged: enabled
+                                ? (range) {
+                                    if (range != null) {
+                                      controller.setDefaultHistoryRange(range);
+                                    }
+                                  }
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  if (backupSectionBuilder != null)
+                    backupSectionBuilder!(context)
+                  else
+                    const _SettingsSection(
+                      title: '数据备份',
+                      children: [Text('猫咪档案、记录和照片保存在本机。请妥善保存导出的备份文件。')],
+                    ),
+                  const SizedBox(height: 20),
+                  _SettingsSection(
+                    title: '关于猫咪档案',
+                    children: [
+                      const Text('把相伴的日子，一次次记下来。'),
+                      const SizedBox(height: 12),
+                      Text(
+                        '资料与照片保存在当前设备，不会自动同步到其他设备。',
+                        style: TextStyle(color: palette.textSecondary),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Web 版使用当前浏览器的站点存储；清理站点数据会移除本地档案和照片。',
+                        style: TextStyle(color: palette.textSecondary),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _intervalTemplateSummary(AppSettings settings) {
+    if (settings.defaultIntervals.isEmpty) {
+      return '自定义外驱、内驱、剪指甲等默认间隔，新建猫咪自动沿用';
+    }
+    final List<String> parts = <String>[];
+    for (final RecordType type in RecordType.values.where(
+      (RecordType t) => t.hasSchedule,
+    )) {
+      final int? custom = settings.defaultIntervals[type.storageKey];
+      if (custom != null) {
+        parts.add('${type.label} $custom 天');
+      }
+    }
+    if (parts.isEmpty) return '自定义外驱、内驱、剪指甲等默认间隔，新建猫咪自动沿用';
+    return '已自定义：${parts.take(3).join(' · ')}${parts.length > 3 ? ' 等 ${parts.length} 项' : ''}';
+  }
+
+  Future<void> _openDefaultIntervalsSheet(BuildContext context) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (_) => const _DefaultIntervalsSheet(),
+      );
+
+  Future<void> _pickTime(
+    BuildContext context,
+    WidgetRef ref,
+    AppSettings settings,
+  ) async {
+    final selected = await showTimePicker(
+      context: context,
+      initialTime: settings.notificationTime,
+      initialEntryMode: TimePickerEntryMode.input,
+      helpText: '提醒时间',
+      confirmText: '确定',
+      cancelText: '取消',
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (selected != null && context.mounted) {
+      await ref
+          .read(appSettingsProvider.notifier)
+          .setNotificationTime(selected);
+    }
+  }
+}
+
+String _formatTime(AppSettings settings) =>
+    '${settings.notificationHour.toString().padLeft(2, '0')}:'
+    '${settings.notificationMinute.toString().padLeft(2, '0')}';
+
+class _DefaultIntervalsSheet extends ConsumerStatefulWidget {
+  const _DefaultIntervalsSheet();
+
+  @override
+  ConsumerState<_DefaultIntervalsSheet> createState() =>
+      _DefaultIntervalsSheetState();
+}
+
+class _DefaultIntervalsSheetState
+    extends ConsumerState<_DefaultIntervalsSheet> {
+  bool _applyingAll = false;
+
+  static final List<RecordType> _templateTypes = RecordType.values
+      .where((RecordType type) => type.hasSchedule)
+      .toList(growable: false);
+
+  Future<void> _editType(
+    BuildContext context,
+    RecordType type,
+    int currentDays,
+  ) async {
+    final int? updated = await showDialog<int>(
+      context: context,
+      builder: (_) => _IntervalNumberDialog(
+        type: type,
+        initialDays: currentDays,
+      ),
+    );
+    if (updated != null && mounted) {
+      await ref
+          .read(appSettingsProvider.notifier)
+          .setDefaultInterval(type, updated);
+    }
+  }
+
+  Future<void> _applyToExistingCats(AppSettings settings) async {
+    if (_applyingAll) return;
+    setState(() => _applyingAll = true);
+    try {
+      final repo = ref.read(reminderRepositoryProvider);
+      final Map<RecordType, int> intervals = <RecordType, int>{
+        for (final RecordType type in _templateTypes)
+          type: settings.defaultIntervalFor(type),
+      };
+      final int updatedCats = await repo.applyDefaultIntervalsToAllCats(
+        intervals,
+      );
+      if (mounted) {
+        showPawToast(
+          context,
+          updatedCats == 0
+              ? '还没有猫咪档案，新建猫咪时将自动使用此模板'
+              : '已将周期天数同步到 $updatedCats 只猫咪（保留原有开关状态）',
+        );
+      }
+    } catch (_) {
+      if (mounted) showPawToast(context, '同步失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _applyingAll = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings settings =
+        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final bool writeBusy = ref.watch(appSettingsWriteStateProvider).busy;
+    final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
+    final bool busy = writeBusy || _applyingAll;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 16, 8),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '默认护理周期模板',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '新建猫咪会自动套用以下默认间隔，也可以一键同步到现有猫咪。',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (settings.defaultIntervals.isNotEmpty)
+                  TextButton(
+                    key: const ValueKey('default-intervals-reset'),
+                    onPressed: busy
+                        ? null
+                        : () => ref
+                              .read(appSettingsProvider.notifier)
+                              .resetDefaultIntervals(),
+                    child: const Text('恢复默认'),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Flexible(
+            child: ListView.separated(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              itemCount: _templateTypes.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (BuildContext context, int index) {
+                final RecordType type = _templateTypes[index];
+                final int days = settings.defaultIntervalFor(type);
+                final bool customized =
+                    settings.defaultIntervals.containsKey(type.storageKey);
+                return ListTile(
+                  key: ValueKey('default-interval-${type.storageKey}'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: Icon(
+                    type.icon,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  title: Text(type.label),
+                  subtitle: Text(
+                    customized
+                        ? '已自定义（系统推荐 ${type.recommendedIntervalDays} 天）'
+                        : '系统推荐默认',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        '每 $days 天',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: customized
+                              ? Theme.of(context).colorScheme.primary
+                              : palette.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.chevron_right, size: 18),
+                    ],
+                  ),
+                  onTap: busy ? null : () => _editType(context, type, days),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('default-intervals-apply-all'),
+                    onPressed: busy ? null : () => _applyToExistingCats(settings),
+                    icon: _applyingAll
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_outlined, size: 18),
+                    label: Text(_applyingAll ? '同步中…' : '同步到现有猫咪'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('完成'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IntervalNumberDialog extends StatefulWidget {
+  const _IntervalNumberDialog({
+    required this.type,
+    required this.initialDays,
+  });
+
+  final RecordType type;
+  final int initialDays;
+
+  @override
+  State<_IntervalNumberDialog> createState() => _IntervalNumberDialogState();
+}
+
+class _IntervalNumberDialogState extends State<_IntervalNumberDialog> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  late final TextEditingController _controller = TextEditingController(
+    text: '${widget.initialDays}',
+  )..addListener(() => setState(() {}));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final int? parsed = int.tryParse(_controller.text.trim());
+    return AlertDialog(
+      title: Text('${widget.type.label}默认间隔'),
+      scrollable: true,
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            TextFormField(
+              key: const ValueKey('default-interval-input'),
+              controller: _controller,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: '默认间隔（天）',
+                helperText: '1–3650 天，系统推荐 ${widget.type.recommendedIntervalDays} 天',
+                border: const OutlineInputBorder(),
+              ),
+              validator: (String? value) {
+                final int? days = int.tryParse(value?.trim() ?? '');
+                return days == null || days < 1 || days > 3650
+                    ? '请输入 1–3650 的整数天数'
+                    : null;
+              },
+            ),
+            if (widget.type.intervalPresets.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (final int days in widget.type.intervalPresets)
+                    ChoiceChip(
+                      label: Text('$days 天'),
+                      selected: parsed == days,
+                      onSelected: (_) => _controller.text = '$days',
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_formKey.currentState!.validate()) {
+              Navigator.of(context).pop(int.parse(_controller.text.trim()));
+            }
+          },
+          child: const Text('确定'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CreamPalette.of(Theme.of(context).brightness);
+    return Material(
+      color: palette.surface,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 16),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsNotice extends StatelessWidget {
+  const _SettingsNotice({
+    required this.message,
+    required this.action,
+    required this.onAction,
+  });
+  final String message;
+  final String action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(liveRegion: true, child: Text(message)),
+        TextButton(onPressed: onAction, child: Text(action)),
+      ],
+    ),
+  );
+}

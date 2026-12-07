@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../models/enums.dart';
+import 'web_database_options.dart';
 
 part 'database.g.dart';
 
@@ -110,39 +111,42 @@ class ReminderRules extends Table with SyncColumns {
 class AppDatabase extends _$AppDatabase {
   /// 传入 [executor] 用于测试（内存库）；不传则打开磁盘上的正式库。
   AppDatabase([QueryExecutor? executor])
-      : super(executor ?? driftDatabase(name: 'cat_app'));
+    : super(
+        executor ??
+            driftDatabase(name: 'cat_app', web: persistentWebDatabaseOptions()),
+      );
 
   @override
   int get schemaVersion => 1;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (Migrator m) async {
-          await m.createAll();
+    onCreate: (Migrator m) async {
+      await m.createAll();
 
-          // 首页磁贴的核心查询：某猫某类型的最近一条记录。
-          await customStatement(
-            'CREATE INDEX records_cat_type_time '
-            'ON records (cat_id, type, occurred_at DESC)',
-          );
-          await customStatement(
-            'CREATE INDEX records_cat_alive ON records (cat_id, deleted_at)',
-          );
-
-          // 部分唯一索引：同一只猫的同一种类型只能有一块存活的磁贴/一条存活的规则。
-          // 加 WHERE 是因为软删除后的旧行必须允许与新行共存，
-          // 否则「移除磁贴再加回来」会被唯一约束拒绝。
-          await customStatement(
-            'CREATE UNIQUE INDEX tiles_cat_type_alive '
-            'ON tiles (cat_id, record_type) WHERE deleted_at IS NULL',
-          );
-          await customStatement(
-            'CREATE UNIQUE INDEX reminder_cat_type_alive '
-            'ON reminder_rules (cat_id, record_type) WHERE deleted_at IS NULL',
-          );
-        },
-        beforeOpen: (OpeningDetails details) async {
-          await customStatement('PRAGMA foreign_keys = ON');
-        },
+      // 首页磁贴的核心查询：某猫某类型的最近一条记录。
+      await customStatement(
+        'CREATE INDEX records_cat_type_time '
+        'ON records (cat_id, type, occurred_at DESC)',
       );
+      await customStatement(
+        'CREATE INDEX records_cat_alive ON records (cat_id, deleted_at)',
+      );
+
+      // 部分唯一索引：同一只猫的同一种类型只能有一块存活的磁贴/一条存活的规则。
+      // 加 WHERE 是因为软删除后的旧行必须允许与新行共存，
+      // 否则「移除磁贴再加回来」会被唯一约束拒绝。
+      await customStatement(
+        'CREATE UNIQUE INDEX tiles_cat_type_alive '
+        'ON tiles (cat_id, record_type) WHERE deleted_at IS NULL',
+      );
+      await customStatement(
+        'CREATE UNIQUE INDEX reminder_cat_type_alive '
+        'ON reminder_rules (cat_id, record_type) WHERE deleted_at IS NULL',
+      );
+    },
+    beforeOpen: (OpeningDetails details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+    },
+  );
 }

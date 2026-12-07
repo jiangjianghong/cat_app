@@ -19,6 +19,19 @@ class _ChipsFormState extends State<ChipsForm> {
   late final TextEditingController _controller = TextEditingController(text: widget.draft.textValue);
 
   @override
+  void didUpdateWidget(covariant ChipsForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final String expected = widget.draft.textValue ?? '';
+    if (oldWidget.draft.textValue != widget.draft.textValue &&
+        _controller.text != expected) {
+      _controller.value = TextEditingValue(
+        text: expected,
+        selection: TextSelection.collapsed(offset: expected.length),
+      );
+    }
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();

@@ -206,13 +206,14 @@ void main() {
   group('排期型 · 倒计时边界', () {
     TileCountdown countdownFor(DateTime lastRecord, int intervalDays) {
       return computeTileState(
-        type: RecordType.dewormInternal,
-        records: <CatRecord>[
-          record(occurredAt: lastRecord, type: 'dewormInternal'),
-        ],
-        rule: rule(intervalDays: intervalDays),
-        now: now,
-      ) as TileCountdown;
+            type: RecordType.dewormInternal,
+            records: <CatRecord>[
+              record(occurredAt: lastRecord, type: 'dewormInternal'),
+            ],
+            rule: rule(intervalDays: intervalDays),
+            now: now,
+          )
+          as TileCountdown;
     }
 
     test('刚记录完：剩余天数等于周期，进度为 0', () {
@@ -251,6 +252,17 @@ void main() {
     test('dueAt 为最近记录当天零点加周期天数', () {
       final TileCountdown c = countdownFor(DateTime(2026, 7, 1, 15, 30), 30);
       expect(c.dueAt, DateTime(2026, 7, 31));
+    });
+
+    test('跨夏令时日期仍保持到期日本地零点', () {
+      for (final DateTime latest in <DateTime>[
+        DateTime(2026, 3, 1, 15),
+        DateTime(2026, 10, 25, 15),
+      ]) {
+        final TileCountdown c = countdownFor(latest, 30);
+        expect(c.dueAt, DateTime(latest.year, latest.month, latest.day + 30));
+        expect(c.dueAt.hour, 0);
+      }
     });
 
     test('长周期（疫苗 365 天）计算正确', () {

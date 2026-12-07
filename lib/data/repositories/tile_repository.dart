@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../db/database.dart';
 import '../models/enums.dart';
 import '../models/record_type.dart';
+import 'cat_repository.dart';
 
 /// 首页磁贴布局的唯一写入口。
 class TileRepository {
@@ -55,30 +56,42 @@ class TileRepository {
     String catId,
     RecordType type, {
     TileSize size = TileSize.small,
-  }) async {
-    final List<Tile> tiles = await _aliveTiles(catId);
+  }) {
+    return _db.transaction(() async {
+      final Cat? cat = await (_db.select(
+        _db.cats,
+      )..where((Cats c) => c.id.equals(catId) & c.deletedAt.isNull()))
+          .getSingleOrNull();
+      if (cat == null) throw CatNotFoundException(catId);
 
-    if (tiles.any((Tile t) => t.recordType == type.storageKey)) return false;
+      final List<Tile> tiles = await _aliveTiles(catId);
 
-    final int used = tiles.fold<int>(0, (int sum, Tile t) => sum + t.size.slots);
-    if (used + size.slots > maxSlots) return false;
+      if (tiles.any((Tile t) => t.recordType == type.storageKey)) return false;
 
-    final int ts = _now().millisecondsSinceEpoch;
-    final int nextOrder =
-        tiles.isEmpty ? 0 : tiles.map((Tile t) => t.sortOrder).reduce(_max) + 1;
+      final int used = tiles.fold<int>(
+        0,
+        (int sum, Tile t) => sum + t.size.slots,
+      );
+      if (used + size.slots > maxSlots) return false;
 
-    await _db.into(_db.tiles).insert(
-          TilesCompanion.insert(
-            id: _newId(),
-            catId: catId,
-            recordType: type.storageKey,
-            size: Value<TileSize>(size),
-            sortOrder: nextOrder,
-            createdAt: ts,
-            updatedAt: ts,
-          ),
-        );
-    return true;
+      final int ts = _now().millisecondsSinceEpoch;
+      final int nextOrder = tiles.isEmpty
+          ? 0
+          : tiles.map((Tile t) => t.sortOrder).reduce(_max) + 1;
+
+      await _db.into(_db.tiles).insert(
+        TilesCompanion.insert(
+          id: _newId(),
+          catId: catId,
+          recordType: type.storageKey,
+          size: Value<TileSize>(size),
+          sortOrder: nextOrder,
+          createdAt: ts,
+          updatedAt: ts,
+        ),
+      );
+      return true;
+    });
   }
 
   /// 从首页移除。走软删除，靠部分唯一索引的 `WHERE deleted_at IS NULL`
@@ -115,24 +128,34 @@ class TileRepository {
     });
   }
 
-  /// 切换单块磁贴的大小。返回 false 表示放大后会超出格子上限。
-  Future<bool> setSize(String catId, String tileId, TileSize size) async {
-    final List<Tile> tiles = await _aliveTiles(catId);
-    final int used = tiles.fold<int>(
-      0,
-      (int sum, Tile t) => sum + (t.id == tileId ? size.slots : t.size.slots),
-    );
-    if (used > maxSlots) return false;
+  /// 切换单块磁贴的大小。返回 false 表示放大后会超出格子上限或目标磁贴已不存在。
+  Future<bool> setSize(String catId, String tileId, TileSize size) {
+    return _db.transaction(() async {
+      final List<Tile> tiles = await _aliveTiles(catId);
+      if (!tiles.any((Tile t) => t.id == tileId)) return false;
+      final int used = tiles.fold<int>(
+        0,
+        (int sum, Tile t) =>
+            sum + (t.id == tileId ? size.slots : t.size.slots),
+      );
+      if (used > maxSlots) return false;
 
-    final int ts = _now().millisecondsSinceEpoch;
-    await (_db.update(_db.tiles)..where((Tiles t) => t.id.equals(tileId)))
-        .write(
-      TilesCompanion(
-        size: Value<TileSize>(size),
-        updatedAt: Value<int>(ts),
-      ),
-    );
-    return true;
+      final int ts = _now().millisecondsSinceEpoch;
+      await (_db.update(_db.tiles)
+            ..where(
+              (Tiles t) =>
+                  t.id.equals(tileId) &
+                  t.catId.equals(catId) &
+                  t.deletedAt.isNull(),
+            ))
+          .write(
+        TilesCompanion(
+          size: Value<TileSize>(size),
+          updatedAt: Value<int>(ts),
+        ),
+      );
+      return true;
+    });
   }
 
   static int _max(int a, int b) => a > b ? a : b;

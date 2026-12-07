@@ -18,6 +18,7 @@ class CreamCard extends StatefulWidget {
     this.onDoubleTap,
     this.padding = const EdgeInsets.all(16),
     this.color,
+    this.border,
     super.key,
   });
 
@@ -27,6 +28,7 @@ class CreamCard extends StatefulWidget {
   final VoidCallback? onDoubleTap;
   final EdgeInsetsGeometry padding;
   final Color? color;
+  final BoxBorder? border;
 
   @override
   State<CreamCard> createState() => _CreamCardState();
@@ -35,10 +37,20 @@ class CreamCard extends StatefulWidget {
 class _CreamCardState extends State<CreamCard>
     with SingleTickerProviderStateMixin {
   /// unbounded 让弹簧可以越过 1.0 轻微过冲。
-  late final AnimationController _scale =
-      AnimationController.unbounded(vsync: this, value: 1);
+  late final AnimationController _scale = AnimationController.unbounded(
+    vsync: this,
+    value: 1,
+  );
 
   bool _pressed = false;
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion) _scale.value = 1;
+  }
 
   @override
   void dispose() {
@@ -48,6 +60,7 @@ class _CreamCardState extends State<CreamCard>
 
   void _down(_) {
     setState(() => _pressed = true);
+    if (_reduceMotion) return;
     _scale.animateTo(
       0.96,
       duration: AppDurations.micro,
@@ -57,9 +70,8 @@ class _CreamCardState extends State<CreamCard>
 
   void _up() {
     setState(() => _pressed = false);
-    _scale.animateWith(
-      SpringSimulation(AppCurves.spring, _scale.value, 1, 0),
-    );
+    if (_reduceMotion) return;
+    _scale.animateWith(SpringSimulation(AppCurves.spring, _scale.value, 1, 0));
   }
 
   @override
@@ -82,21 +94,26 @@ class _CreamCardState extends State<CreamCard>
       onDoubleTap: widget.onDoubleTap,
       child: AnimatedBuilder(
         animation: _scale,
-        builder: (BuildContext context, Widget? child) => Transform.scale(
-          scale: _scale.value,
-          child: child,
-        ),
-        child: AnimatedContainer(
-          duration: AppDurations.micro,
-          padding: widget.padding,
+        builder: (BuildContext context, Widget? child) =>
+            Transform.scale(scale: _scale.value, child: child),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
           decoration: BoxDecoration(
-            color: widget.color ?? palette.surface,
             borderRadius: AppShapes.tile,
-            boxShadow: _pressed
-                ? AppShapes.pressed(palette)
-                : AppShapes.soft(palette),
+            border: widget.border,
           ),
-          child: widget.child,
+          child: AnimatedContainer(
+            duration: _reduceMotion ? Duration.zero : AppDurations.micro,
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: widget.color ?? palette.surface,
+              borderRadius: AppShapes.tile,
+              boxShadow: _pressed
+                  ? AppShapes.pressed(palette)
+                  : AppShapes.soft(palette),
+            ),
+            child: widget.child,
+          ),
         ),
       ),
     );

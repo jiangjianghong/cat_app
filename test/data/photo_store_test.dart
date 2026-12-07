@@ -6,6 +6,22 @@ import 'package:image/image.dart' as img;
 import 'package:uuid/uuid.dart';
 
 void main() {
+  test('invalid image bytes throw a stable decode exception', () {
+    expect(
+      () => compressPhotoBytes(Uint8List.fromList(<int>[1, 2, 3])),
+      throwsA(isA<PhotoDecodeException>()),
+    );
+  });
+
+  test('ordinary photo compression bakes EXIF orientation', () {
+    final img.Image source = img.Image(width: 80, height: 40);
+    source.exif.imageIfd.orientation = 6;
+    final img.Image output = img.decodeJpg(
+      compressPhotoBytes(Uint8List.fromList(img.encodeJpg(source))),
+    )!;
+    expect((output.width, output.height), (40, 80));
+  });
+
   test('commit 压缩最长边到 1600 并返回逻辑路径', () async {
     final PhotoStore store = MemoryPhotoStore();
     final PendingPhoto source = PendingPhoto(
@@ -39,9 +55,8 @@ void main() {
   });
 }
 
-Uint8List _tinyJpeg() => Uint8List.fromList(
-      img.encodeJpg(img.Image(width: 2, height: 2)),
-    );
+Uint8List _tinyJpeg() =>
+    Uint8List.fromList(img.encodeJpg(img.Image(width: 2, height: 2)));
 
 class MemoryPhotoStore implements PhotoStore {
   final Map<String, Uint8List> files = <String, Uint8List>{};
@@ -55,7 +70,8 @@ class MemoryPhotoStore implements PhotoStore {
   Future<PendingPhoto?> pickCamera() async => null;
 
   @override
-  Future<Uint8List?> readBytes(String relativePath) async => files[relativePath];
+  Future<Uint8List?> readBytes(String relativePath) async =>
+      files[relativePath];
 
   @override
   Future<List<String>> commit(Iterable<PendingPhoto> photos) async {
@@ -80,6 +96,8 @@ class MemoryPhotoStore implements PhotoStore {
 
   @override
   Future<void> cleanOrphans(Set<String> referencedPaths) async {
-    files.removeWhere((String key, Uint8List _) => !referencedPaths.contains(key));
+    files.removeWhere(
+      (String key, Uint8List _) => !referencedPaths.contains(key),
+    );
   }
 }

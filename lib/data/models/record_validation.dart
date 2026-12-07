@@ -18,7 +18,7 @@ RecordValidation validateRecordDraft(RecordDraft draft, DateTime now) {
     case RecordFormKind.numeric:
       final NumericSpec spec = draft.type.numeric!;
       final double? value = draft.numValue;
-      if (value == null || value < spec.min || value > spec.max) {
+      if (value == null || !value.isFinite || value < spec.min || value > spec.max) {
         errors['numValue'] = '请输入 ${spec.min.toStringAsFixed(1)}–${spec.max.toStringAsFixed(1)} ${spec.unit}';
       }
     case RecordFormKind.segmented:
@@ -26,7 +26,9 @@ RecordValidation validateRecordDraft(RecordDraft draft, DateTime now) {
         errors['option'] = '请选择疫苗种类';
       }
     case RecordFormKind.narrative:
-      if (draft.mood == null && draft.textValue == null && draft.pendingPhotos.isEmpty) {
+      if (draft.mood == null &&
+          draft.textValue == null &&
+          draft.totalPhotoCount == 0) {
         errors['diary'] = '请填写心情、正文或添加照片';
       }
     case RecordFormKind.composite:

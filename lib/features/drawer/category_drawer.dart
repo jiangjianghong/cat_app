@@ -1,17 +1,22 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/colors.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/shapes.dart';
+import '../../core/widgets/paw_toast.dart';
 import '../../data/db/database.dart';
 import '../../data/models/enums.dart';
 import '../../data/models/record_type.dart';
 import '../../data/providers.dart';
 import '../../data/repositories/tile_repository.dart';
 import '../home/tile_edit_mode.dart';
+import '../home/drawer_motion.dart';
+import '../home/tile_motion.dart';
 
 /// 首页底部的分类抽屉。
 ///
@@ -21,29 +26,162 @@ class CategoryDrawer extends ConsumerStatefulWidget {
   const CategoryDrawer({
     required this.catId,
     required this.onOpenRecord,
+    this.onOpenHistory,
     super.key,
   });
 
   final String catId;
   final ValueChanged<RecordType> onOpenRecord;
+  final ValueChanged<RecordType>? onOpenHistory;
 
   @override
   ConsumerState<CategoryDrawer> createState() => _CategoryDrawerState();
 }
 
-class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
-  static const double _handleHeight = 64;
+class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
+    with SingleTickerProviderStateMixin {
+  static const double _minHandleHeight = 64;
+  static const double _expandedHeaderHeight = 80;
 
-  double _height = _handleHeight;
+  double _handleHeight = _minHandleHeight;
+  double _height = _minHandleHeight;
   double _availableHeight = 0;
+  double? _snapTarget;
+  bool _reduceMotion = false;
+  late final AnimationController _snap;
+  late final DrawerMotionController _motion;
+  late final TileFlightCoordinator _flights;
+  final Set<RecordType> _pending = <RecordType>{};
+  PawToastHandle? _toast;
+
+  @override
+  void initState() {
+    super.initState();
+    _motion = ref.read(drawerMotionProvider);
+    _flights = ref.read(tileFlightProvider);
+    _snap = AnimationController.unbounded(vsync: this, value: _handleHeight)
+      ..addListener(_onSnapTick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final double previousHandle = _handleHeight;
+    final double scaledLabelHeight =
+        MediaQuery.textScalerOf(context).scale(14) * 1.5;
+    _handleHeight = math.max(_minHandleHeight, 24 + scaledLabelHeight);
+    if (_height <= previousHandle + 1 || _height < _handleHeight) {
+      _height = _handleHeight;
+    }
+    if ((_reduceMotion || !TickerMode.valuesOf(context).enabled) &&
+        _snap.isAnimating) {
+      _snap.stop();
+      _height = _snapTarget ?? _height;
+      scheduleMicrotask(() {
+        if (mounted) _publishProgress();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CategoryDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.catId == widget.catId) return;
+    _snap.stop();
+    _height = _handleHeight;
+    _pending.clear();
+    _toast?.close();
+    scheduleMicrotask(() {
+      _flights.cancelCat(oldWidget.catId);
+      if (mounted) _motion.update(this, 0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _toast?.close();
+    final catId = widget.catId;
+    scheduleMicrotask(() {
+      _motion.release(this);
+      _flights.cancelCat(catId);
+    });
+    _snap.dispose();
+    super.dispose();
+  }
+
+  void _onSnapTick() => _setHeight(_snap.value);
 
   double get _halfHeight => _availableHeight <= 0
       ? 360
       : math.min(_availableHeight, _availableHeight * 0.52);
 
   void _setHeight(double value) {
-    final double max = _availableHeight <= 0 ? value : _availableHeight;
+    final double max = _availableHeight <= 0
+        ? math.max(_handleHeight, value)
+        : math.max(_handleHeight, _availableHeight);
     setState(() => _height = value.clamp(_handleHeight, max));
+    _publishProgress();
+  }
+
+  void _publishProgress() {
+    final distance = math.max(1, _halfHeight - _handleHeight);
+    _motion.update(this, (_height - _handleHeight) / distance);
+  }
+
+  Future<void> _toggleType(RecordType type, bool active) async {
+    if (_pending.contains(type)) return;
+    final catId = widget.catId;
+    final key = (catId: catId, type: type);
+    final source = _flights.rectFor(
+      catId,
+      type,
+      active ? TileMotionRole.tile : TileMotionRole.drawerRow,
+    );
+    final ticket = !active && _flights.hasGrid(catId)
+        ? _flights.prepareArrival(key)
+        : null;
+    setState(() => _pending.add(type));
+    bool committed = false;
+    try {
+      final repository = ref.read(tileRepositoryProvider);
+      if (active) {
+        await repository.remove(catId, type);
+      } else {
+        final added = await repository.add(catId, type);
+        if (!added) {
+          if (ticket != null) _flights.cancelArrival(ticket);
+          if (mounted && widget.catId == catId) {
+            _toast = showPawToast(context, '先移除一个');
+          }
+          return;
+        }
+      }
+      committed = true;
+      if (!mounted || widget.catId != catId) {
+        if (ticket != null) _flights.cancelArrival(ticket);
+        return;
+      }
+      if (active) {
+        await _flights.flyToDrawer(context: context, key: key, source: source);
+      } else if (ticket != null) {
+        _animateTo(_handleHeight);
+        await _flights.flyToTile(
+          context: context,
+          ticket: ticket,
+          source: source,
+        );
+      }
+    } catch (_) {
+      if (ticket != null) _flights.cancelArrival(ticket);
+      if (!committed && mounted && widget.catId == catId) {
+        _toast = showPawToast(context, active ? '移除没保存成功' : '添加没保存成功');
+      }
+    } finally {
+      if (mounted && widget.catId == catId) {
+        setState(() => _pending.remove(type));
+      }
+    }
   }
 
   void _toggle() {
@@ -55,10 +193,21 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
       _handleHeight,
       math.max(_handleHeight, _availableHeight),
     );
-    setState(() => _height = clamped);
+    _snapTarget = clamped;
+    _snap.stop();
+    if (_reduceMotion) {
+      _setHeight(clamped);
+    } else {
+      _snap.value = _height;
+      _snap.animateWith(
+        SpringSimulation(AppCurves.spring, _height, clamped, velocity),
+      );
+    }
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
+    _snap.stop();
+    _snapTarget = null;
     _setHeight(_height - details.delta.dy);
   }
 
@@ -93,6 +242,12 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
   Widget build(BuildContext context) {
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
     final bool editing = ref.watch(tileEditModeProvider);
+    ref.listen<bool>(tileEditModeProvider, (_, next) {
+      if (!next) return;
+      _snap.stop();
+      _height = _handleHeight;
+      _motion.update(this, 0);
+    });
 
     // 编辑态里唯一该动的是磁贴，抽屉退场。
     //
@@ -106,16 +261,36 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
       ignoring: editing,
       child: AnimatedOpacity(
         opacity: editing ? 0 : 1,
-        duration: AppDurations.normal,
+        duration: _reduceMotion ? Duration.zero : AppDurations.normal,
         curve: AppCurves.emphasized,
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
+            final previousAvailableHeight = _availableHeight;
             _availableHeight = constraints.maxHeight;
             if (_availableHeight > 0 && _height > _availableHeight) {
               _height = _availableHeight;
             }
+            if (previousAvailableHeight != _availableHeight) {
+              scheduleMicrotask(() {
+                if (mounted) _publishProgress();
+              });
+            }
 
             final bool expanded = _height > _handleHeight + 1;
+            final TextStyle? headerStyle = Theme.of(
+              context,
+            ).textTheme.titleMedium;
+            final double headerLineHeight =
+                MediaQuery.textScalerOf(context).scale(
+                  headerStyle?.fontSize ?? 16,
+                ) *
+                (headerStyle?.height ?? 1.5);
+            // Include the handle and its vertical padding. At large text scales
+            // the title can be taller than the compact 80 px threshold.
+            final double expandedHeaderHeight = math.max(
+              _expandedHeaderHeight,
+              28 + math.max(kMinInteractiveDimension, headerLineHeight),
+            );
             return Stack(
               fit: StackFit.expand,
               children: <Widget>[
@@ -123,9 +298,8 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                   GestureDetector(
                     key: const ValueKey<String>('category-drawer-backdrop'),
                     onTap: () => _animateTo(_handleHeight),
-                    child: ColoredBox(
-                      color: Colors.black.withValues(alpha: 0.10),
-                    ),
+                    behavior: HitTestBehavior.opaque,
+                    child: const SizedBox.expand(),
                   ),
                 Align(
                   alignment: Alignment.bottomCenter,
@@ -145,17 +319,26 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                         elevation: expanded ? 10 : 4,
                         borderRadius: AppShapes.sheet,
                         clipBehavior: Clip.antiAlias,
-                        child: expanded
+                        // The expanded toolbar needs 76 px. During the first
+                        // spring frames retain the compact handle to fit.
+                        child: _height >= expandedHeaderHeight
                             ? _ExpandedDrawer(
                                 catId: widget.catId,
                                 onOpenRecord: widget.onOpenRecord,
+                                onOpenHistory: widget.onOpenHistory,
                                 palette: palette,
                                 onCollapse: () => _animateTo(_handleHeight),
+                                pending: _pending,
+                                onToggle: _toggleType,
                                 onExpand: () => _animateTo(_availableHeight),
                                 onDragUpdate: _onDragUpdate,
                                 onDragEnd: _onDragEnd,
                               )
-                            : _CollapsedHandle(onTap: _toggle),
+                            : TileMotionAnchor(
+                                catId: widget.catId,
+                                role: TileMotionRole.drawerHandle,
+                                child: _CollapsedHandle(onTap: _toggle),
+                              ),
                       ),
                     ),
                   ),
@@ -198,7 +381,13 @@ class _CollapsedHandle extends StatelessWidget {
               children: <Widget>[
                 Icon(Icons.category_outlined, size: 18),
                 SizedBox(width: 6),
-                Text('添加记录'),
+                Flexible(
+                  child: Text(
+                    '添加记录',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ],
@@ -212,20 +401,26 @@ class _ExpandedDrawer extends ConsumerWidget {
   const _ExpandedDrawer({
     required this.catId,
     required this.onOpenRecord,
+    required this.onOpenHistory,
     required this.palette,
     required this.onCollapse,
     required this.onExpand,
     required this.onDragUpdate,
     required this.onDragEnd,
+    required this.pending,
+    required this.onToggle,
   });
 
   final String catId;
   final ValueChanged<RecordType> onOpenRecord;
+  final ValueChanged<RecordType>? onOpenHistory;
   final CreamPalette palette;
   final VoidCallback onCollapse;
   final VoidCallback onExpand;
   final ValueChanged<DragUpdateDetails> onDragUpdate;
   final ValueChanged<DragEndDetails> onDragEnd;
+  final Set<RecordType> pending;
+  final void Function(RecordType type, bool active) onToggle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -239,44 +434,49 @@ class _ExpandedDrawer extends ConsumerWidget {
         usedSlots += tile.size.slots;
       }
     }
+    var entranceIndex = 0;
 
     return Column(
       children: <Widget>[
-        GestureDetector(
-          key: const ValueKey<String>('category-drawer-drag-handle'),
-          behavior: HitTestBehavior.opaque,
-          onTap: onExpand,
-          onVerticalDragUpdate: onDragUpdate,
-          onVerticalDragEnd: onDragEnd,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 6),
-            child: Column(
-              children: <Widget>[
-                Container(
-                  width: 42,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: palette.divider,
-                    borderRadius: BorderRadius.circular(99),
+        TileMotionAnchor(
+          catId: catId,
+          role: TileMotionRole.drawerHandle,
+          child: GestureDetector(
+            key: const ValueKey<String>('category-drawer-drag-handle'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onExpand,
+            onVerticalDragUpdate: onDragUpdate,
+            onVerticalDragEnd: onDragEnd,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 6),
+              child: Column(
+                children: <Widget>[
+                  Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.divider,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: <Widget>[
-                    const SizedBox(width: 20),
-                    Text(
-                      '添加记录',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: '收起分类',
-                      onPressed: onCollapse,
-                      icon: const Icon(Icons.keyboard_arrow_down),
-                    ),
-                  ],
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      const SizedBox(width: 20),
+                      Text(
+                        '添加记录',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: '收起分类',
+                        onPressed: onCollapse,
+                        icon: const Icon(Icons.keyboard_arrow_down),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -287,37 +487,41 @@ class _ExpandedDrawer extends ConsumerWidget {
               children: <Widget>[
                 for (final RecordCategory category
                     in RecordCategory.values) ...<Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
-                    child: Text(
-                      category.label,
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
+                  _entrance(
+                    context,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+                      child: Text(
+                        category.label,
+                        style: TextStyle(
+                          color: palette.textSecondary,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
+                    entranceIndex++,
                   ),
                   for (final RecordType type
                       in RecordType.grouped[category] ?? const <RecordType>[])
-                    _RecordTypeRow(
-                      key: ValueKey<String>('drawer-row-${type.name}'),
-                      type: type,
-                      active: active.contains(type),
-                      canAdd:
-                          active.contains(type) ||
-                          usedSlots + 1 <= TileRepository.maxSlots,
-                      onOpen: () => onOpenRecord(type),
-                      onToggle: () async {
-                        final TileRepository repository = ref.read(
-                          tileRepositoryProvider,
-                        );
-                        if (active.contains(type)) {
-                          await repository.remove(catId, type);
-                        } else if (usedSlots + 1 <= TileRepository.maxSlots) {
-                          await repository.add(catId, type);
-                        }
-                      },
+                    _entrance(
+                      context,
+                      _RecordTypeRow(
+                        key: ValueKey<String>('drawer-row-${type.name}'),
+                        catId: catId,
+                        type: type,
+                        active: active.contains(type),
+                        canAdd:
+                            active.contains(type) ||
+                            usedSlots + 1 <= TileRepository.maxSlots,
+                        onOpen: () => onOpenRecord(type),
+                        onOpenHistory: onOpenHistory == null
+                            ? null
+                            : () => onOpenHistory!(type),
+                        pending: pending.contains(type) || !tiles.hasValue,
+                        onToggle: () => onToggle(type, active.contains(type)),
+                      ),
+                      entranceIndex++,
                     ),
                 ],
               ],
@@ -327,37 +531,86 @@ class _ExpandedDrawer extends ConsumerWidget {
       ],
     );
   }
+
+  Widget _entrance(BuildContext context, Widget child, int index) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+
+    final delay = AppDurations.stagger * index;
+    final duration = delay + AppDurations.normal;
+    // Keep the stagger on the animation timeline. A delayed Future outlives a
+    // dismissed drawer; this native controller is cancelled when disposed.
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: duration,
+      curve: Interval(
+        delay.inMicroseconds / duration.inMicroseconds,
+        1,
+        curve: AppCurves.smooth,
+      ),
+      child: child,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 12 * (1 - value)),
+          child: child,
+        ),
+      ),
+    );
+  }
 }
 
 class _RecordTypeRow extends StatelessWidget {
   const _RecordTypeRow({
+    required this.catId,
     required this.type,
     required this.active,
     required this.canAdd,
     required this.onOpen,
+    required this.onOpenHistory,
     required this.onToggle,
+    required this.pending,
     super.key,
   });
 
+  final String catId;
   final RecordType type;
   final bool active;
   final bool canAdd;
   final VoidCallback onOpen;
+  final VoidCallback? onOpenHistory;
   final VoidCallback onToggle;
+  final bool pending;
 
   @override
   Widget build(BuildContext context) {
     final bool disabled = !active && !canAdd;
+    final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
     return ListTile(
       key: key,
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       onTap: onOpen,
-      leading: Icon(type.icon, size: 21),
+      leading: TileMotionAnchor(
+        catId: catId,
+        type: type,
+        role: TileMotionRole.drawerRow,
+        child: Icon(type.icon, size: 21),
+      ),
       title: Text(type.label),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (onOpenHistory != null)
+            IconButton(
+              key: ValueKey<String>('drawer-history-${type.name}'),
+              tooltip: '查看${type.label}历史',
+              onPressed: onOpenHistory,
+              icon: Icon(
+                Icons.history,
+                size: 19,
+                color: palette.textTertiary,
+              ),
+            ),
           if (disabled)
             const Padding(
               padding: EdgeInsets.only(right: 6),
@@ -365,7 +618,7 @@ class _RecordTypeRow extends StatelessWidget {
             ),
           IconButton(
             tooltip: active ? '移除${type.label}' : '添加${type.label}',
-            onPressed: disabled ? null : onToggle,
+            onPressed: disabled || pending ? null : onToggle,
             icon: Icon(active ? Icons.remove : Icons.add),
           ),
         ],

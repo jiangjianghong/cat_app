@@ -77,17 +77,22 @@ TileState computeTileState({
 }) {
   if (records.isEmpty) return const TileEmpty();
 
+  final DateTime localNow = now.toLocal();
   final CatRecord latest = records.first;
-  final DateTime latestAt =
-      DateTime.fromMillisecondsSinceEpoch(latest.occurredAt);
+  final DateTime latestAt = DateTime.fromMillisecondsSinceEpoch(
+    latest.occurredAt,
+  );
 
   if (type.display == TileDisplayKind.value) {
     final double? current = latest.numValue;
-    // 数值型却没有数值，说明是脏数据（旧版本或同步下来的异常行）。
-    // 退回空态而不是显示 0 kg——后者会让用户以为猫瘦没了。
-    if (current == null) return const TileEmpty();
+    // 数值型却没有数值或非有限浮点，说明是脏数据（旧版本或同步下来的异常行）。
+    // 退回空态而不是显示 0 kg 或 NaN——后者会让用户以为猫瘦没了。
+    if (current == null || !current.isFinite) return const TileEmpty();
 
-    final double? previous = records.length > 1 ? records[1].numValue : null;
+    final double? rawPrevious = records.length > 1 ? records[1].numValue : null;
+    final double? previous = rawPrevious != null && rawPrevious.isFinite
+        ? rawPrevious
+        : null;
     return TileValue(
       value: current,
       unit: type.numeric?.unit ?? '',
@@ -96,19 +101,22 @@ TileState computeTileState({
     );
   }
 
-  if (rule == null || !rule.enabled) {
+  if (rule == null || !rule.enabled || rule.intervalDays < 1) {
     return TileElapsed(
-      daysSince: daysBetween(latestAt, now),
+      daysSince: daysBetween(latestAt, localNow),
       occurredAt: latestAt,
     );
   }
 
-  final DateTime dueAt =
-      startOfDay(latestAt).add(Duration(days: rule.intervalDays));
-  final int elapsed = daysBetween(latestAt, now);
+  final DateTime dueAt = DateTime(
+    latestAt.year,
+    latestAt.month,
+    latestAt.day + rule.intervalDays,
+  );
+  final int elapsed = daysBetween(latestAt, localNow);
 
   return TileCountdown(
-    daysRemaining: daysBetween(now, dueAt),
+    daysRemaining: daysBetween(localNow, dueAt),
     progress: (elapsed / rule.intervalDays).clamp(0.0, 1.0).toDouble(),
     dueAt: dueAt,
   );

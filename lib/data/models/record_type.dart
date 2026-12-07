@@ -306,6 +306,35 @@ enum RecordType {
   /// 该类型是否有「下次到期」的概念。
   bool get hasSchedule => defaultIntervalDays != null;
 
+  /// 该类型推荐的默认周期天数（用于默认填充或恢复默认）。
+  int get recommendedIntervalDays => defaultIntervalDays ?? 30;
+
+  /// 该类型推荐的默认提前提醒天数。
+  int get recommendedAdvanceDays {
+    final int days = recommendedIntervalDays;
+    if (days <= 1) return 0;
+    if (days >= 180) return 7;
+    return days < 3 ? days : 3;
+  }
+
+  /// 该类型常用的周期预设天数，供快捷选择。
+  List<int> get intervalPresets => switch (this) {
+    RecordType.dewormExternal => const <int>[30, 45, 60, 90],
+    RecordType.dewormInternal => const <int>[30, 60, 90, 180],
+    RecordType.vaccine => const <int>[180, 365],
+    RecordType.checkup => const <int>[90, 180, 365],
+    RecordType.medication => const <int>[1, 3, 7, 14, 30],
+    RecordType.bath => const <int>[14, 30, 45, 60, 90],
+    RecordType.nailTrim => const <int>[7, 14, 21, 30],
+    RecordType.brushing => const <int>[1, 2, 3, 7],
+    RecordType.toothBrushing => const <int>[1, 2, 3, 7],
+    RecordType.earCleaning => const <int>[7, 14, 30],
+    RecordType.foodChange => const <int>[30, 60, 90, 180],
+    RecordType.litterChange => const <int>[7, 14, 21, 30],
+    RecordType.anomaly || RecordType.diary => const <int>[1, 7, 14, 30],
+    RecordType.weight || RecordType.temperature => const <int>[],
+  };
+
   /// 存进数据库 `records.type` / `tiles.record_type` 的字符串。
   ///
   /// 用枚举名而非序号：将来调整枚举声明顺序不会让已有数据错位。

@@ -13,11 +13,20 @@ ThemeData buildAppTheme({
   final CreamPalette palette = CreamPalette.of(brightness);
   final bool isDark = brightness == Brightness.dark;
 
+  final Color onPrimary =
+      ThemeData.estimateBrightnessForColor(accent) == Brightness.light
+      ? CreamPalette.light.textPrimary
+      : Colors.white;
+  final Color buttonForeground = isDark
+      ? accent
+      : Color.lerp(accent, palette.textPrimary, 0.58)!;
+
   final ColorScheme scheme = ColorScheme.fromSeed(
     seedColor: accent,
     brightness: brightness,
   ).copyWith(
     primary: accent,
+    onPrimary: onPrimary,
     surface: palette.surface,
     onSurface: palette.textPrimary,
     error: palette.overdue,
@@ -39,6 +48,12 @@ ThemeData buildAppTheme({
     dividerColor: palette.divider,
     textTheme: text,
     splashFactory: InkSparkle.splashFactory,
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: buttonForeground),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(foregroundColor: buttonForeground),
+    ),
     // 磁贴自己画阴影，Material 的默认高度阴影是黑色的，必须关掉
     cardTheme: CardThemeData(
       elevation: 0,

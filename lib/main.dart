@@ -17,10 +17,7 @@ Future<void> main() async {
 
 Future<void> _cleanPhotoOrphans(ProviderContainer container) async {
   try {
-    final Set<String> referenced = await container
-        .read(recordRepositoryProvider)
-        .referencedPhotoPaths();
-    await container.read(photoStoreProvider).cleanOrphans(referenced);
+    await container.read(catProfileServiceProvider).cleanOrphans();
   } catch (_) {
     // 清理是后台维护任务，失败不应阻塞首页启动。
   }

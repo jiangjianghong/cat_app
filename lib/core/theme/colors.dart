@@ -93,6 +93,16 @@ const List<Color> catThemePalette = <Color>[
   Color(0xFFA99BC1), // 5 薰衣草
 ];
 
+/// 猫咪主题色的中文名称，与 [catThemePalette] 一一对应。
+const List<String> catThemeColorNames = <String>[
+  '奶橘',
+  '豆绿',
+  '雾蓝',
+  '藕粉',
+  '燕麦',
+  '薰衣草',
+];
+
 /// 猫咪主题色池（深色模式）。统一提亮约 12% 以在暖黑背景上保持对比度。
 const List<Color> catThemePaletteDark = <Color>[
   Color(0xFFF0B98C),

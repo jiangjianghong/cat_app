@@ -28,7 +28,9 @@ class ProgressRing extends StatelessWidget {
   Widget build(BuildContext context) {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: progress.clamp(0.0, 1.0)),
-      duration: const Duration(milliseconds: 1200),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 1200),
       curve: AppCurves.smooth,
       builder: (BuildContext context, double value, Widget? child) {
         return SizedBox(
@@ -97,5 +99,6 @@ class _RingPainter extends CustomPainter {
   bool shouldRepaint(_RingPainter old) =>
       old.progress != progress ||
       old.color != color ||
-      old.trackColor != trackColor;
+      old.trackColor != trackColor ||
+      old.strokeWidth != strokeWidth;
 }

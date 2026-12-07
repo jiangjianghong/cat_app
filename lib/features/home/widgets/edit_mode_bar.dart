@@ -18,6 +18,9 @@ class EditModeBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
+    final Duration duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : AppDurations.normal;
 
     // 隐藏时整条仍在树里（只是透明并移出视野），必须挡掉命中测试，
     // 否则它会盖在磁贴上偷走点击。
@@ -25,11 +28,11 @@ class EditModeBar extends StatelessWidget {
       ignoring: !visible,
       child: AnimatedSlide(
         offset: visible ? Offset.zero : const Offset(0, -1.5),
-        duration: AppDurations.normal,
+        duration: duration,
         curve: AppCurves.emphasized,
         child: AnimatedOpacity(
           opacity: visible ? 1 : 0,
-          duration: AppDurations.normal,
+          duration: duration,
           // 必须显式给曲线：ImplicitlyAnimatedWidget 默认 Curves.linear，
           // 不写就会和上面 AnimatedSlide 的 emphasized 不同步，也破了
           // 「全 App 只用 AppCurves 四条曲线」这条纪律。

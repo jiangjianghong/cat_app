@@ -1,5 +1,7 @@
 # 里程碑 5：猫咪档案、历史与趋势 Implementation Plan
 
+> **实施状态（2026-11-27）：** 本计划对应功能已接入，统一验收进行中；当前实现范围、计划差异与最终验收证据见[项目进度报告](../../PROJECT_STATUS.md)。实际实现保留 schema v1、四表及既有索引，不进行数据库迁移；`go_router` 固定为 17.5.0，以下 18.0.1 为原计划版本。下文保留原始步骤与提交建议，复选框不代表已完成提交或验收。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 完成真实猫咪创建、编辑与删除，512×512 头像裁剪，档案与体重趋势，增长窗口时间线，16 种单类型历史统计，以及首页到这些能力的完整导航闭环。

@@ -1,15 +1,19 @@
 import 'package:cat_app/app/app.dart';
+import 'package:cat_app/core/widgets/cream_card.dart';
 import 'package:cat_app/data/db/database.dart';
 import 'package:cat_app/data/providers.dart';
 import 'package:cat_app/data/repositories/cat_repository.dart';
 import 'package:cat_app/data/repositories/record_repository.dart';
 import 'package:cat_app/data/seed_service.dart';
 import 'package:cat_app/features/home/widgets/cat_switcher.dart';
+import 'package:cat_app/features/home/home_page.dart';
 import 'package:cat_app/features/home/widgets/edit_mode_bar.dart';
 import 'package:cat_app/features/home/widgets/tile_card.dart';
 import 'package:cat_app/features/home/widgets/tile_grid.dart';
 import 'package:cat_app/features/home/widgets/tile_layout.dart';
 import 'package:cat_app/features/record/record_sheet.dart';
+import 'package:cat_app/features/reminders/reminder_providers.dart';
+import 'package:cat_app/features/settings/app_settings.dart';
 import 'package:cat_app/features/drawer/category_drawer.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/material.dart';
@@ -18,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/test_db.dart';
+import '../helpers/app_preferences.dart';
 
 /// 代替 `pumpAndSettle`。
 ///
@@ -80,7 +85,13 @@ void main() {
   Future<void> pumpApp(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [databaseProvider.overrideWithValue(db)],
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          reminderClockProvider.overrideWithValue(DateTime.now()),
+          appSettingsRepositoryProvider.overrideWithValue(
+            MemoryAppSettingsRepository(),
+          ),
+        ],
         child: const CatApp(),
       ),
     );
@@ -121,9 +132,15 @@ void main() {
 
     expect(find.byType(TileGrid), findsOneWidget);
     expect(find.text('体重'), findsOneWidget);
-    expect(find.text('体内驱虫'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(TileGrid), matching: find.text('体内驱虫')),
+      findsOneWidget,
+    );
     expect(find.text('洗澡'), findsOneWidget);
-    expect(find.text('疫苗'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(TileGrid), matching: find.text('疫苗')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('磁贴上的数字来自数据库而非硬编码', (WidgetTester tester) async {
@@ -168,6 +185,43 @@ void main() {
     expect(find.text('4.2'), findsNothing);
   });
 
+  testWidgets('切猫时背景和磁贴强调边框共用700毫秒渐变', (tester) async {
+    await pumpApp(tester);
+    Color background() => tester
+        .widget<Scaffold>(
+          find.descendant(
+            of: find.byType(HomePage),
+            matching: find.byType(Scaffold),
+          ),
+        )
+        .backgroundColor!;
+    Color border() =>
+        (tester.widget<CreamCard>(find.byType(CreamCard).first).border!
+                as Border)
+            .top
+            .color;
+    Color accent() => Theme.of(
+      tester.element(find.byType(TileCard).first),
+    ).colorScheme.primary;
+    final beforeBackground = background();
+    final beforeBorder = border();
+    expect(beforeBorder, accent().withValues(alpha: 0.34));
+
+    await tester.tap(find.text('黑炭').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final middleBackground = background();
+    final middleBorder = border();
+    expect(middleBackground, isNot(beforeBackground));
+    expect(middleBorder, isNot(beforeBorder));
+    expect(middleBorder, accent().withValues(alpha: 0.34));
+
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(background(), isNot(middleBackground));
+    expect(border(), isNot(middleBorder));
+    expect(border(), accent().withValues(alpha: 0.34));
+  });
+
   testWidgets('点击体重磁贴打开统一记录弹窗', (WidgetTester tester) async {
     await pumpApp(tester);
 
@@ -187,7 +241,9 @@ void main() {
     await pumpApp(tester);
 
     await tester.tap(find.text('添加记录').first);
-    await tester.pump(const Duration(milliseconds: 300));
+    // Start the spring clock before advancing through its bounded transition.
+    await tester.pump();
+    await settle(tester);
     await tester.scrollUntilVisible(
       find.text('日记'),
       300,
@@ -233,9 +289,7 @@ void main() {
     expect(find.text('体重'), findsOneWidget, reason: '页面还在');
   });
 
-  testWidgets('点网格空白处退出编辑态；点磁贴本体不退出也不开弹窗', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('点网格空白处退出编辑态；点磁贴本体不退出也不开弹窗', (WidgetTester tester) async {
     await pumpApp(tester);
     await tester.longPress(find.text('体重'));
     await settle(tester);
@@ -248,8 +302,12 @@ void main() {
 
     // 种子是 1 块 wide + 3 块 small，最后一行的右半格是空位：那里没有任何
     // widget，是网格里真正的空白处。用最后一块磁贴的矩形推出它的中心。
-    final Rect last = tester.getRect(find.byType(TileCard).last);
-    await tester.tapAt(last.center + Offset(last.width + kTileGap, 0));
+    await tester.ensureVisible(find.byType(TileCard).last);
+    await tester.pump();
+    final visibleLast = tester.getRect(find.byType(TileCard).last);
+    await tester.tapAt(
+      visibleLast.center + Offset(visibleLast.width + kTileGap / 2, 0),
+    );
     await settle(tester);
 
     expect(find.byIcon(Icons.close), findsNothing);
@@ -315,13 +373,27 @@ void main() {
   // LongPressDraggable 的 State 会被 dispose，而 Flutter 把 onDragUpdate /
   // onDragEnd 都包在 mounted 守卫里，拖拽会被静默丢掉、表现成「拖了但顺序
   // 没变」。TileGrid 自己的测试不含首页壳层，盖不住这条路径。
-  testWidgets('长按抬起磁贴的同一帧进编辑态，这次拖拽不会被丢掉', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('长按抬起磁贴的同一帧进编辑态，这次拖拽不会被丢掉', (WidgetTester tester) async {
     await pumpApp(tester);
     expect(
-      tester.getCenter(find.text('体重')).dy,
-      lessThan(tester.getCenter(find.text('体内驱虫')).dy),
+      tester
+          .getCenter(
+            find.descendant(
+              of: find.byType(TileGrid),
+              matching: find.text('体重'),
+            ),
+          )
+          .dy,
+      lessThan(
+        tester
+            .getCenter(
+              find.descendant(
+                of: find.byType(TileGrid),
+                matching: find.text('体内驱虫'),
+              ),
+            )
+            .dy,
+      ),
       reason: '体重是 wide，本来独占第一行',
     );
 
@@ -335,8 +407,24 @@ void main() {
     await settle(tester);
 
     expect(
-      tester.getCenter(find.text('体重')).dy,
-      greaterThan(tester.getCenter(find.text('体内驱虫')).dy),
+      tester
+          .getCenter(
+            find.descendant(
+              of: find.byType(TileGrid),
+              matching: find.text('体重'),
+            ),
+          )
+          .dy,
+      greaterThan(
+        tester
+            .getCenter(
+              find.descendant(
+                of: find.byType(TileGrid),
+                matching: find.text('体内驱虫'),
+              ),
+            )
+            .dy,
+      ),
       reason: '拖到最后一位就该排到最后一位',
     );
   });
