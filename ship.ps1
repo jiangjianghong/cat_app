@@ -131,26 +131,25 @@ try {
         Write-Host '工作区无新的未提交改动。' -ForegroundColor DarkGray
     }
 
-    # 推送当前分支
-    Write-Host "正在推送分支 $branch 到 origin ..." -ForegroundColor Cyan
-    if (-not $DryRun) {
-        git push origin $branch
-        if ($LASTEXITCODE -ne 0) { throw "git push origin $branch 失败。" }
-    }
-
-    # 如果指定了正式版本，自动打 tag 并推送
+    # 一次性推送分支（如有正式标签则同一次 push 一并推送，避免触发重复构建）
     if ($releaseTag) {
-        Write-Host "正在创建并推送正式版标签 $releaseTag ..." -ForegroundColor Cyan
+        Write-Host "正在创建标签 $releaseTag 并一次性推送 $branch + $releaseTag ..." -ForegroundColor Cyan
         if (-not $DryRun) {
             $existingTag = git tag -l $releaseTag
             if ($existingTag) {
                 git tag -f $releaseTag
-                git push --force origin "refs/tags/$releaseTag"
+                git push origin $branch "+refs/tags/$releaseTag"
             } else {
                 git tag $releaseTag
-                git push origin "refs/tags/$releaseTag"
+                git push origin $branch "refs/tags/$releaseTag"
             }
-            if ($LASTEXITCODE -ne 0) { throw "推送标签 $releaseTag 失败。" }
+            if ($LASTEXITCODE -ne 0) { throw "推送 $branch 与标签 $releaseTag 失败。" }
+        }
+    } else {
+        Write-Host "正在推送分支 $branch 到 origin ..." -ForegroundColor Cyan
+        if (-not $DryRun) {
+            git push origin $branch
+            if ($LASTEXITCODE -ne 0) { throw "git push origin $branch 失败。" }
         }
     }
 

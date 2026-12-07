@@ -3,9 +3,9 @@
     "short_name": "cat_app",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FAF6F0",
+    "theme_color": "#E8A87C",
+    "description": "猫咪健康与日常记录",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

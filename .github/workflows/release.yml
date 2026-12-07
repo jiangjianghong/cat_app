@@ -38,6 +38,7 @@ jobs:
     name: Prepare release metadata
     runs-on: ubuntu-latest
     outputs:
+      skip_build: ${{ steps.meta.outputs.skip_build }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
       asset_version: ${{ steps.meta.outputs.asset_version }}
@@ -48,6 +49,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          fetch-tags: true
 
       - name: Compute version and release metadata
         id: meta
@@ -60,6 +64,18 @@ jobs:
           INPUT_VERSION_TAG: ${{ inputs.version_tag || '' }}
         run: |
           set -euo pipefail
+
+          # 当同一次推送同时包含 main 与 v* 正式标签时，跳过 main 分支的重复构建，只由 v* 标签工作流编译发布一次
+          if [[ "${EVENT_NAME}" == "push" && "${FULL_REF}" == "refs/heads/main" ]]; then
+            git fetch --tags --force --quiet origin || true
+            MATCHED_TAG=$(git tag --points-at HEAD 'v*' | head -n 1 || true)
+            if [[ -n "${MATCHED_TAG}" ]]; then
+              echo "skip_build=true" >> "${GITHUB_OUTPUT}"
+              echo "检测到当前提交已关联正式标签 ${MATCHED_TAG}，跳过本次 main 预发布重复构建，由 ${MATCHED_TAG} 标签工作流统一完成编译发布。"
+              exit 0
+            fi
+          fi
+          echo "skip_build=false" >> "${GITHUB_OUTPUT}"
 
           RAW_VERSION=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r' | xargs)
           PUBSPEC_NAME="${RAW_VERSION%%+*}"
@@ -138,6 +154,7 @@ jobs:
   build-android:
     name: Build Android APKs
     needs: prepare
+    if: ${{ needs.prepare.outputs.skip_build != 'true' }}
     runs-on: ubuntu-latest
     outputs:
       signing_mode: ${{ steps.signing.outputs.signing_mode }}
@@ -324,6 +341,7 @@ jobs:
   build-windows:
     name: Build Windows Portable Zip
     needs: prepare
+    if: ${{ needs.prepare.outputs.skip_build != 'true' }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -393,6 +411,7 @@ jobs:
   build-ios:
     name: Build iOS Unsigned IPA
     needs: prepare
+    if: ${{ needs.prepare.outputs.skip_build != 'true' }}
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -455,6 +474,7 @@ jobs:
       - build-android
       - build-windows
       - build-ios
+    if: ${{ needs.prepare.outputs.skip_build != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
