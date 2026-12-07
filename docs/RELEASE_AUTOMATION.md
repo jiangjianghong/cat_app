@@ -3,7 +3,7 @@
 项目已配置好云端全自动构建（`.github/workflows/release.yml`）与本地一键发布脚本（`ship.ps1`）。推送后 GitHub 会并行编译并自动发布到 **Releases**：
 
 - **Android（arm64 精简包 + universal 通用包）**：`cat_app-<ver>-android-arm64.apk`、`cat_app-<ver>-android-universal.apk`
-- **Windows（64 位便携包）**：`cat_app-<ver>-windows-x64.zip`（解压后双击 `cat_app/cat_app.exe`）
+- **Windows（安装版 + 绿色便携版）**：`cat_app-<ver>-windows-x64-setup.exe`（标准安装向导，带桌面/开始菜单快捷方式与覆盖升级）、`cat_app-<ver>-windows-x64.zip`（免安装便携包，解压后双击 `cat_app/cat_app.exe`）
 - **iOS（未签名 `.ipa`）**：`cat_app-<ver>-ios-unsigned.ipa`（AltStore / Sideloadly / TrollStore 自签安装）
 - **校验文件**：`SHA256SUMS.txt`
 

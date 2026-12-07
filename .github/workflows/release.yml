@@ -165,6 +165,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -172,12 +175,22 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Configure Gradle memory for CI runner
+      - name: Cache Pub dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Configure Gradle performance for CI runner
         run: |
           mkdir -p "${HOME}/.gradle"
-          cat <<'EOF' >> "${HOME}/.gradle/gradle.properties"
+          cat <<'EOF' > "${HOME}/.gradle/gradle.properties"
           org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError
-          org.gradle.daemon=false
+          org.gradle.daemon=true
+          org.gradle.parallel=true
+          org.gradle.caching=true
           EOF
 
       - name: Configure Android signing
@@ -305,7 +318,7 @@ jobs:
           fi
 
           echo "=== Building Android arm64-v8a APK ==="
-          flutter build apk --release \
+          flutter build apk --release --no-pub \
             --target-platform android-arm64 \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}" \
@@ -314,7 +327,7 @@ jobs:
             "dist/${APP_NAME}-${ASSET_VERSION}-android-arm64.apk"
 
           echo "=== Building Android universal APK ==="
-          flutter build apk --release \
+          flutter build apk --release --no-pub \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}" \
             ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
@@ -333,10 +346,11 @@ jobs:
           name: android-apks
           path: dist/*.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   build-windows:
-    name: Build Windows Portable Zip
+    name: Build Windows Installer and Zip
     needs: prepare
     if: ${{ needs.prepare.outputs.skip_build != 'true' }}
     runs-on: windows-latest
@@ -350,6 +364,14 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
           cache: true
+
+      - name: Cache Pub dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/Pub/Cache
+          key: pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
 
       - name: Install Flutter dependencies
         run: flutter pub get
@@ -373,7 +395,7 @@ jobs:
             $dartDefines += "--dart-define=SUPABASE_PUBLISHABLE_KEY=$($env:SUPABASE_PUBLISHABLE_KEY)"
           }
 
-          flutter build windows --release `
+          flutter build windows --release --no-pub `
             --build-name="$env:BUILD_NAME" `
             --build-number="$env:BUILD_NUMBER" `
             @dartDefines
@@ -390,19 +412,75 @@ jobs:
           Copy-Item -Path 'build/windows/x64/runner/Release/*' -Destination $appFolder -Recurse -Force
 
           New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
-          $zipPath = "dist/$($env:APP_NAME)-$($env:ASSET_VERSION)-windows-x64.zip"
+          $distDir = (Resolve-Path 'dist').Path
+          $releaseDir = (Resolve-Path 'build/windows/x64/runner/Release').Path
+
+          # 1. 绿色便携版 (.zip)
+          $zipPath = Join-Path $distDir "$($env:APP_NAME)-$($env:ASSET_VERSION)-windows-x64.zip"
           if (Test-Path $zipPath) {
             Remove-Item $zipPath -Force
           }
-          Compress-Archive -Path $appFolder -DestinationPath $zipPath -CompressionLevel Optimal
-          Get-Item $zipPath | Format-Table Name, Length -AutoSize
+          if (Get-Command 7z -ErrorAction SilentlyContinue) {
+            Push-Location $stageRoot
+            try {
+              & 7z a -tzip -mx=5 -mmt=on $zipPath $env:APP_NAME | Out-Null
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              Pop-Location
+            }
+          } else {
+            Compress-Archive -Path $appFolder -DestinationPath $zipPath -CompressionLevel Optimal
+          }
 
-      - name: Upload Windows artifact
+          # 2. Inno Setup 安装版 (.exe)
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $isccPath = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $isccPath) {
+            foreach ($candidate in @(
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              'C:\Program Files\Inno Setup 6\ISCC.exe'
+            )) {
+              if (Test-Path $candidate) {
+                $isccPath = $candidate
+                break
+              }
+            }
+          }
+          if (-not $isccPath) {
+            Write-Host '未检测到预装 Inno Setup，正在通过 Chocolatey 安装...'
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $isccPath = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+
+          $isccDir = Split-Path -Parent $isccPath
+          $hasChineseLang = if (Test-Path (Join-Path $isccDir 'Languages\ChineseSimplified.isl')) { '1' } else { '0' }
+          $setupBaseName = "$($env:APP_NAME)-$($env:ASSET_VERSION)-windows-x64-setup"
+          $issFile = (Resolve-Path 'windows/packaging/cat_app.iss').Path
+
+          Write-Host "Building Inno Setup installer with $isccPath (ChineseSimplified=$hasChineseLang)..."
+          & $isccPath `
+            "/DAppVersion=$($env:BUILD_NAME)" `
+            "/DSourceDir=$releaseDir" `
+            "/DOutputDir=$distDir" `
+            "/DOutputBaseFilename=$setupBaseName" `
+            "/DHasChineseLang=$hasChineseLang" `
+            $issFile
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          Get-ChildItem $distDir | Format-Table Name, Length -AutoSize
+
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-bundle
-          path: dist/*.zip
+          path: |
+            dist/*.exe
+            dist/*.zip
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   build-ios:
@@ -420,6 +498,25 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
           cache: true
+
+      - name: Cache Pub dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Cache iOS SwiftPM and CocoaPods dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData/*/SourcePackages
+            ~/Library/Caches/CocoaPods
+          key: ios-deps-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock', 'ios/Runner.xcodeproj/project.pbxproj') }}
+          restore-keys: |
+            ios-deps-${{ env.FLUTTER_VERSION }}-
 
       - name: Install Flutter dependencies
         run: flutter pub get
@@ -442,7 +539,7 @@ jobs:
             DART_DEFINES+=("--dart-define=SUPABASE_PUBLISHABLE_KEY=${SUPABASE_PUBLISHABLE_KEY}")
           fi
 
-          flutter build ios --release --no-codesign \
+          flutter build ios --release --no-codesign --no-pub \
             --build-name="${BUILD_NAME}" \
             --build-number="${BUILD_NUMBER}" \
             ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
@@ -452,7 +549,7 @@ jobs:
           ditto build/ios/iphoneos/Runner.app build/ios/ipa-staging/Payload/Runner.app
           (
             cd build/ios/ipa-staging
-            zip -ry -9 "${GITHUB_WORKSPACE}/dist/${APP_NAME}-${ASSET_VERSION}-ios-unsigned.ipa" Payload
+            zip -ry -6 "${GITHUB_WORKSPACE}/dist/${APP_NAME}-${ASSET_VERSION}-ios-unsigned.ipa" Payload
           )
           ls -lh dist/
 
@@ -462,6 +559,7 @@ jobs:
           name: ios-unsigned-ipa
           path: dist/*.ipa
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   publish-release:
@@ -521,7 +619,8 @@ jobs:
           |---|---|---|
           | **Android（推荐）** | \`${APP_NAME}-${ASSET_VERSION}-android-arm64.apk\` | 64 位精简包，体积更小，适合绝大多数现代安卓手机 |
           | **Android（通用）** | \`${APP_NAME}-${ASSET_VERSION}-android-universal.apk\` | 全架构通用包（arm64 + armv7 + x86_64），旧设备或模拟器兜底 |
-          | **Windows** | \`${APP_NAME}-${ASSET_VERSION}-windows-x64.zip\` | 64 位便携版压缩包，解压后双击 \`cat_app/cat_app.exe\` 即可运行 |
+          | **Windows（安装版，推荐）** | \`${APP_NAME}-${ASSET_VERSION}-windows-x64-setup.exe\` | 标准安装向导，自动创建桌面/开始菜单快捷方式，新版支持直接覆盖升级 |
+          | **Windows（绿色便携版）** | \`${APP_NAME}-${ASSET_VERSION}-windows-x64.zip\` | 免安装压缩包，解压后双击 \`cat_app/cat_app.exe\` 即可运行 |
           | **iOS（未签名）** | \`${APP_NAME}-${ASSET_VERSION}-ios-unsigned.ipa\` | 未签名包，需通过 AltStore / Sideloadly / TrollStore 等自签工具安装 |
           | **完整性校验** | \`SHA256SUMS.txt\` | 所有安装包的 SHA-256 校验值 |
           EOF
