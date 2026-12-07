@@ -169,13 +169,68 @@ jobs:
       - name: Configure Android signing
         id: signing
         env:
+          ANDROID_SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
           set -euo pipefail
+
+          if [ -n "${ANDROID_SIGNING_BUNDLE}" ]; then
+            python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import subprocess
+          import sys
+
+          raw = "".join(os.environ["ANDROID_SIGNING_BUNDLE"].split())
+          try:
+              data = json.loads(base64.b64decode(raw).decode("utf-8"))
+              ks_bytes = base64.b64decode("".join(data["keystore_b64"].split()))
+              store_pw = str(data["store_password"])
+              key_pw = str(data.get("key_password") or store_pw)
+              alias = str(data["key_alias"]).strip()
+              if not (ks_bytes and store_pw and key_pw and alias):
+                  raise ValueError("字段缺失")
+          except Exception as exc:
+              print(f"::error::ANDROID_SIGNING_BUNDLE 解析失败（{exc}）。请重新运行 tool/setup_android_signing.ps1 并完整复制粘贴。", file=sys.stderr)
+              sys.exit(1)
+
+          with open("android/upload-keystore.jks", "wb") as f:
+              f.write(ks_bytes)
+
+          verify_env = {**os.environ, "KS_PASS": store_pw}
+          res = subprocess.run(
+              [
+                  "keytool", "-list",
+                  "-keystore", "android/upload-keystore.jks",
+                  "-alias", alias,
+                  "-storepass:env", "KS_PASS",
+              ],
+              env=verify_env,
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          )
+          if res.returncode != 0:
+              print("::error::ANDROID_SIGNING_BUNDLE 中的密钥库或密码校验失败，请重新生成并更新 Secret。", file=sys.stderr)
+              sys.exit(1)
+
+          def esc(value: str) -> str:
+              return value.replace("\\", "\\\\").replace("\r", "").replace("\n", "")
+
+          with open("android/key.properties", "w", encoding="utf-8") as f:
+              f.write(f"storePassword={esc(store_pw)}\n")
+              f.write(f"keyPassword={esc(key_pw)}\n")
+              f.write(f"keyAlias={esc(alias)}\n")
+              f.write("storeFile=upload-keystore.jks\n")
+          PY
+            echo "signing_mode=release" >> "${GITHUB_OUTPUT}"
+            echo "REQUIRE_RELEASE_SIGNING=true" >> "${GITHUB_ENV}"
+            echo "已通过 ANDROID_SIGNING_BUNDLE 启用 Android 正式签名。"
+            exit 0
+          fi
 
           present=0
           if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then present=$((present + 1)); fi
@@ -205,14 +260,10 @@ jobs:
             echo "REQUIRE_RELEASE_SIGNING=true" >> "${GITHUB_ENV}"
             echo "已启用 Android 正式签名（Release Keystore）。"
           elif [ "${present}" -gt 0 ]; then
-            echo "::error::Android 签名 Secrets 配置不完整（已配置 ${present}/4 项）。请同时配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_PASSWORD、ANDROID_KEY_ALIAS。"
+            echo "::error::Android 签名 Secrets 配置不完整（已配置 ${present}/4 项）。推荐使用单 Secret 模式 ANDROID_SIGNING_BUNDLE，或补全全部 4 项 ANDROID_KEYSTORE_* Secrets。"
             exit 1
           else
-            if [ "${IS_PRERELEASE}" = "false" ]; then
-              echo "::error::正式版发布（v* 标签）要求配置 Android 正式签名 Secrets！请先在本地运行 tool/setup_android_signing.ps1，并将 4 个 ANDROID_KEYSTORE_* Secrets 添加到 GitHub 仓库。"
-              exit 1
-            fi
-            echo "::warning::未配置 Android 正式签名 Secrets，当前 latest 预发布包暂使用 debug 密钥签名。配置好 4 个 Secrets 后，下次 push 即自动切换为正式签名。"
+            echo "::warning::未配置 Android 正式签名 Secret，本次暂用 debug 密钥完成打包发布。如需后续无缝覆盖安装，运行一次 ./tool/setup_android_signing.ps1 并配置 ANDROID_SIGNING_BUNDLE 即可。"
             echo "signing_mode=debug" >> "${GITHUB_OUTPUT}"
             echo "REQUIRE_RELEASE_SIGNING=false" >> "${GITHUB_ENV}"
           fi
@@ -434,9 +485,9 @@ jobs:
           mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
 
           if [ "${ANDROID_SIGNING_MODE}" = "release" ]; then
-            SIGNING_NOTE="✅ **Android 签名**：已使用正式签名密钥（支持后续同签名版本平滑覆盖升级）"
+            SIGNING_NOTE="✅ **Android 签名**：已使用正式签名密钥（后续版本可直接覆盖安装升级）"
           else
-            SIGNING_NOTE="⚠️ **Android 签名**：当前仓库尚未配置正式签名 Secrets，本预发布包暂用 debug 密钥签名；配置 4 个 \`ANDROID_KEYSTORE_*\` Secrets 后将自动切换正式签名。"
+            SIGNING_NOTE="⚠️ **Android 签名**：尚未配置 \`ANDROID_SIGNING_BUNDLE\`，本次暂用 debug 密钥签名；只需运行一次 \`./tool/setup_android_signing.ps1\` 并粘贴 1 个 Secret 即可永久开启正式签名。"
           fi
 
           BUILD_TIME_CST=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S CST')

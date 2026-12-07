@@ -1,7 +1,8 @@
 ﻿<#
 .SYNOPSIS
-    生成 Cat App 的 Android 正式发布签名密钥（upload-keystore.jks）、本地 android/key.properties，
-    并导出用于 GitHub Actions Secrets 的 Base64 字符串。
+    一键生成 Android 正式签名密钥，并打包为单个 GitHub Secret（ANDROID_SIGNING_BUNDLE）。
+    - 若本机已安装并登录 gh（GitHub CLI），自动直接上传到 GitHub，无需打开网页。
+    - 若未安装 gh，自动复制到剪贴板并打开 GitHub 添加 Secret 页面，粘贴 1 次即可永久生效。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\tool\setup_android_signing.ps1
@@ -10,6 +11,8 @@
 param(
     [string]$KeyAlias = 'upload',
     [string]$DName = 'CN=Cat App, OU=Mobile, O=Cat App, L=Shanghai, ST=Shanghai, C=CN',
+    [switch]$Interactive,
+    [switch]$NoBrowser,
     [switch]$Force
 )
 
@@ -51,11 +54,22 @@ function New-RandomPassword {
     return $sb.ToString()
 }
 
+function Get-GitHubRepoSlug {
+    param([string]$RepoRoot)
+    try {
+        $url = (git -C $RepoRoot remote get-url origin 2>$null)
+        if ($url -match 'github\.com[:/]([^/]+/[^/\.]+?)(?:\.git)?$') {
+            return $Matches[1]
+        }
+    } catch {}
+    return $null
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $androidDir = Join-Path $repoRoot 'android'
 $jksPath = Join-Path $androidDir 'upload-keystore.jks'
 $propsPath = Join-Path $androidDir 'key.properties'
-$b64Path = Join-Path $androidDir 'upload-keystore.b64.txt'
+$bundlePath = Join-Path $androidDir 'android-signing.signing-bundle.txt'
 
 if (-not (Test-Path $androidDir)) {
     throw "未找到 android 目录：$androidDir，请在 Flutter 项目根目录运行本脚本。"
@@ -63,59 +77,51 @@ if (-not (Test-Path $androidDir)) {
 
 $keytool = Find-Keytool
 if (-not $keytool) {
-    throw '未找到 keytool.exe。请先安装 JDK 或 Android Studio，并将 keytool 所在 bin 目录加入 PATH。'
+    throw '未找到 keytool.exe。请先安装 JDK 或 Android Studio，并将 keytool 加入 PATH。'
 }
 
 Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host ' Cat App - Android 正式签名配置助手' -ForegroundColor Cyan
+Write-Host ' Cat App - Android 正式签名一键配置（仅需操作一次）' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host "使用 keytool: $keytool"
 
-$generatedNew = $false
 $storePassword = $null
 $keyPassword = $null
 
 if ((Test-Path $jksPath) -and (-not $Force)) {
-    Write-Host ''
-    Write-Host "检测到已存在密钥文件：$jksPath" -ForegroundColor Yellow
-    Write-Host '为避免覆盖已有签名导致已安装 App 无法升级，本脚本不会覆盖现有密钥（如需强制重建请加 -Force）。' -ForegroundColor Yellow
-    Write-Host '将直接为你导出当前密钥的 Base64 字符串以配置 GitHub Secrets。' -ForegroundColor Yellow
-
+    Write-Host "检测到已有签名密钥：$jksPath（不会覆盖，如需重建请加 -Force）" -ForegroundColor Yellow
     if (Test-Path $propsPath) {
-        $propLines = Get-Content $propsPath -Encoding UTF8
-        foreach ($line in $propLines) {
+        foreach ($line in (Get-Content $propsPath -Encoding UTF8)) {
             if ($line -match '^storePassword=(.*)$') { $storePassword = $Matches[1] }
             if ($line -match '^keyPassword=(.*)$') { $keyPassword = $Matches[1] }
             if ($line -match '^keyAlias=(.*)$') { $KeyAlias = $Matches[1] }
         }
     }
+    if (-not $storePassword) {
+        $storePassword = Read-Host '未找到 android/key.properties，请输入现有 keystore 的 storePassword'
+    }
+    if (-not $keyPassword) { $keyPassword = $storePassword }
 } else {
     if ((Test-Path $jksPath) -and $Force) {
         Remove-Item $jksPath -Force
     }
 
-    Write-Host ''
-    $inputAlias = Read-Host "请输入密钥别名 keyAlias [默认: $KeyAlias]"
-    if (-not [string]::IsNullOrWhiteSpace($inputAlias)) {
-        $KeyAlias = $inputAlias.Trim()
-    }
-
-    Write-Host '请输入密钥库密码 storePassword（直接按回车将自动生成 24 位高强度随机密码，且 PKCS12 建议与 keyPassword 相同）：'
-    $inputPass = Read-Host 'storePassword'
-    if ([string]::IsNullOrWhiteSpace($inputPass)) {
-        $storePassword = New-RandomPassword -Length 24
-        Write-Host '已自动生成随机强密码。' -ForegroundColor Green
-    } else {
-        if ($inputPass.Length -lt 6) {
-            throw '密码长度至少需要 6 位。'
+    if ($Interactive) {
+        $inputAlias = Read-Host "请输入 keyAlias [默认: $KeyAlias]"
+        if (-not [string]::IsNullOrWhiteSpace($inputAlias)) { $KeyAlias = $inputAlias.Trim() }
+        $inputPass = Read-Host '请输入 storePassword（留空自动生成 24 位强密码）'
+        if ([string]::IsNullOrWhiteSpace($inputPass)) {
+            $storePassword = New-RandomPassword -Length 24
+        } else {
+            if ($inputPass.Length -lt 6) { throw '密码长度至少需要 6 位。' }
+            $storePassword = $inputPass
         }
-        $storePassword = $inputPass
+    } else {
+        $storePassword = New-RandomPassword -Length 24
     }
     $keyPassword = $storePassword
 
-    Write-Host ''
-    Write-Host '正在生成 PKCS12 RSA-2048 签名密钥（有效期 10000 天）...' -ForegroundColor Cyan
-    & $keytool -genkeypair -v `
+    Write-Host '正在生成 PKCS12 RSA-2048 正式签名密钥（有效期 10000 天）...' -ForegroundColor Cyan
+    & $keytool -genkeypair `
         -keystore $jksPath `
         -storetype PKCS12 `
         -keyalg RSA `
@@ -130,72 +136,87 @@ if ((Test-Path $jksPath) -and (-not $Force)) {
         throw "keytool 执行失败，退出码：$LASTEXITCODE"
     }
 
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $propsContent = @(
         "storePassword=$storePassword",
         "keyPassword=$keyPassword",
         "keyAlias=$KeyAlias",
         'storeFile=upload-keystore.jks'
     ) -join "`n"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($propsPath, $propsContent + "`n", $utf8NoBom)
-    $generatedNew = $true
-    Write-Host "已生成本地签名配置：$propsPath（已在 .gitignore 中忽略，不会提交到 Git）" -ForegroundColor Green
+    Write-Host "已生成本地密钥与配置：$jksPath、$propsPath" -ForegroundColor Green
 }
 
-# 导出单行 Base64 字符串
-$bytes = [System.IO.File]::ReadAllBytes($jksPath)
-$base64 = [System.Convert]::ToBase64String($bytes)
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText($b64Path, $base64, $utf8NoBom)
+# 将密钥库 + 密码 + alias 打包成单个 Base64 字符串 ANDROID_SIGNING_BUNDLE
+$jksB64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($jksPath))
+$payloadObj = [ordered]@{
+    keystore_b64   = $jksB64
+    store_password = $storePassword
+    key_password   = $keyPassword
+    key_alias      = $KeyAlias
+}
+$payloadJson = $payloadObj | ConvertTo-Json -Compress
+$bundleB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payloadJson))
 
-$copied = $false
-if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
-    try {
-        Set-Clipboard -Value $base64
-        $copied = $true
-    } catch {
-        $copied = $false
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($bundlePath, $bundleB64, $utf8NoBom)
+
+$repoSlug = Get-GitHubRepoSlug -RepoRoot $repoRoot
+
+# 1) 如果本机已安装并登录 gh，直接自动上传到 GitHub Secrets，零手动操作！
+$uploadedByGh = $false
+$ghCmd = Get-Command gh -ErrorAction SilentlyContinue
+if ($ghCmd -and $repoSlug) {
+    & gh auth status 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "检测到已登录 GitHub CLI，正在自动写入 Secret ANDROID_SIGNING_BUNDLE 到 $repoSlug ..." -ForegroundColor Cyan
+        $bundleB64 | & gh secret set ANDROID_SIGNING_BUNDLE --repo $repoSlug
+        if ($LASTEXITCODE -eq 0) {
+            $uploadedByGh = $true
+            Remove-Item $bundlePath -Force -ErrorAction SilentlyContinue
+            Write-Host ''
+            Write-Host '✅ 全部自动完成！以后每次 push 都会自动进行 Android 正式签名。' -ForegroundColor Green
+        }
+    }
+}
+
+# 2) 未安装 gh：自动复制到剪贴板并弹出 GitHub 添加 Secret 页面，粘贴 1 次即可
+if (-not $uploadedByGh) {
+    $copied = $false
+    if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
+        try {
+            Set-Clipboard -Value $bundleB64
+            $copied = $true
+        } catch {}
+    }
+
+    $secretUrl = if ($repoSlug) {
+        "https://github.com/$repoSlug/settings/secrets/actions/new"
+    } else {
+        'https://github.com/（你的仓库）/settings/secrets/actions/new'
+    }
+
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Green
+    Write-Host ' 只需最后 1 步（粘贴 1 次，永久生效）：' -ForegroundColor Green
+    Write-Host '============================================================' -ForegroundColor Green
+    Write-Host "  1. 打开页面：$secretUrl" -ForegroundColor White
+    Write-Host '  2. Name   填：ANDROID_SIGNING_BUNDLE' -ForegroundColor Yellow
+    if ($copied) {
+        Write-Host '  3. Secret 框直接按 Ctrl+V 粘贴（已自动复制到剪贴板！）' -ForegroundColor Cyan
+    } else {
+        Write-Host "  3. Secret 框粘贴该文件全文：$bundlePath" -ForegroundColor Cyan
+    }
+    Write-Host '  4. 点击 Add secret 即大功告成！之后可删除临时文件 android-signing.signing-bundle.txt' -ForegroundColor White
+
+    if ((-not $NoBrowser) -and $repoSlug) {
+        try {
+            Start-Process $secretUrl
+            Write-Host ''
+            Write-Host '已为你自动打开浏览器页面，直接填入名称并 Ctrl+V 粘贴即可。' -ForegroundColor Cyan
+        } catch {}
     }
 }
 
 Write-Host ''
-Write-Host '============================================================' -ForegroundColor Green
-Write-Host ' 签名密钥已准备就绪！请将以下 4 个 Secrets 添加到 GitHub：' -ForegroundColor Green
-Write-Host ' 位置：GitHub 仓库 -> Settings -> Secrets and variables -> Actions -> New repository secret' -ForegroundColor Green
-Write-Host '============================================================' -ForegroundColor Green
-Write-Host ''
-Write-Host '1. ANDROID_KEYSTORE_BASE64' -ForegroundColor Yellow
-if ($copied) {
-    Write-Host "   [已自动复制到剪贴板，也可从文件读取：$b64Path]" -ForegroundColor Cyan
-} else {
-    Write-Host "   [请完整复制文件内容：$b64Path]" -ForegroundColor Cyan
-}
-Write-Host ''
-Write-Host '2. ANDROID_KEYSTORE_PASSWORD' -ForegroundColor Yellow
-if ($storePassword) {
-    Write-Host "   $storePassword"
-} else {
-    Write-Host '   （请填写你创建该 keystore 时的 storePassword）'
-}
-Write-Host ''
-Write-Host '3. ANDROID_KEY_PASSWORD' -ForegroundColor Yellow
-if ($keyPassword) {
-    Write-Host "   $keyPassword"
-} else {
-    Write-Host '   （请填写你创建该 keystore 时的 keyPassword，通常与 storePassword 相同）'
-}
-Write-Host ''
-Write-Host '4. ANDROID_KEY_ALIAS' -ForegroundColor Yellow
-Write-Host "   $KeyAlias"
-Write-Host ''
-Write-Host '------------------------------------------------------------' -ForegroundColor DarkGray
-Write-Host '安全提醒：' -ForegroundColor Red
-Write-Host " - 请务必把 $jksPath 和密码备份到安全位置（如密码管理器 / 私有网盘）！" -ForegroundColor Red
-Write-Host ' - 密钥一旦丢失，后续打出的 APK 将无法覆盖升级已安装版本。' -ForegroundColor Red
-Write-Host " - 填完 GitHub Secrets 后，建议删除临时文件 $b64Path。" -ForegroundColor Red
-Write-Host ' - android/upload-keystore.jks、android/key.properties 与 *.b64.txt 均已被 .gitignore 忽略。' -ForegroundColor DarkGray
-if ($generatedNew) {
-    Write-Host ''
-    Write-Host '你现在也可以在本地运行以下命令验证正式签名打包：' -ForegroundColor Cyan
-    Write-Host '  flutter build apk --release --target-platform android-arm64' -ForegroundColor White
-}
+Write-Host '安全提醒：请将 android/upload-keystore.jks 与 android/key.properties 备份到安全位置（均已 .gitignore 忽略，绝不会提交到 Git）。' -ForegroundColor DarkYellow

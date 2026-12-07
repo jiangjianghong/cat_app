@@ -1,9 +1,13 @@
-# Miscellaneous
+# ==========================================
+# 系统与临时文件
+# ==========================================
 *.class
 *.log
 *.pyc
 *.swp
 .DS_Store
+Thumbs.db
+Desktop.ini
 .atom/
 .build/
 .buildlog/
@@ -11,47 +15,50 @@
 .svn/
 .swiftpm/
 migrate_working_dir/
-.claude/
-.code/worktrees/
 
-# IntelliJ related
+# ==========================================
+# IDE 与编辑器
+# ==========================================
 *.iml
 *.ipr
 *.iws
 .idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
 #.vscode/
+devtools_options.yaml
 
-# Flutter/Dart/Pub related
+# ==========================================
+# Flutter / Dart 构建与依赖缓存
+# ==========================================
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
 /build/
+/dist/
 /coverage/
-/.worktrees/
-
-# Symbolication related
 app.*.symbols
-
-# Obfuscation related
 app.*.map.json
-
-# Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile
 /android/app/release
 
-# Flutter 工具生成的 DevTools 配置，不入库
-devtools_options.yaml
+# ==========================================
+# AI 助手本地配置、临时工作树与验证日志
+# ==========================================
+/.claude/
+/.codex/
+/.worktrees/
+/.superpowers/
+/.verification/
 
-# Android 正式签名密钥与配置文件，严禁入库
+# ==========================================
+# Android 正式签名密钥与导出备份（严禁入库）
+# ==========================================
 /android/key.properties
 *.jks
 *.keystore
 *.b64.txt
+*.signing-bundle.txt
