@@ -1,0 +1,7 @@
+# 复制本文件为 android/key.properties 并填入真实值（切勿提交 key.properties 或 .jks 到 Git）
+# 也可直接运行 PowerShell 脚本自动生成:
+#   powershell -ExecutionPolicy Bypass -File .\tool\setup_android_signing.ps1
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=upload-keystore.jks

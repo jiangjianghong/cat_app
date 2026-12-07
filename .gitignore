@@ -11,6 +11,8 @@
 .svn/
 .swiftpm/
 migrate_working_dir/
+.claude/
+.code/worktrees/
 
 # IntelliJ related
 *.iml
@@ -47,3 +49,9 @@ app.*.map.json
 
 # Flutter 工具生成的 DevTools 配置，不入库
 devtools_options.yaml
+
+# Android 正式签名密钥与配置文件，严禁入库
+/android/key.properties
+*.jks
+*.keystore
+*.b64.txt

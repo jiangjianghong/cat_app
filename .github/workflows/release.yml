@@ -1,0 +1,533 @@
+name: Build and Release App
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: '发布类型（latest=覆盖更新预发布版，release=创建正式版本号 Release）'
+        required: true
+        default: 'latest'
+        type: choice
+        options:
+          - latest
+          - release
+      version_tag:
+        description: '仅 release 模式生效，例如 v0.2.0（留空则自动使用 v + pubspec.yaml 版本号）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+env:
+  FLUTTER_VERSION: '3.44.8'
+  APP_NAME: 'cat_app'
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      asset_version: ${{ steps.meta.outputs.asset_version }}
+      build_name: ${{ steps.meta.outputs.build_name }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      release_title: ${{ steps.meta.outputs.release_title }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute version and release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          FULL_REF: ${{ github.ref }}
+          RUN_NUMBER: ${{ github.run_number }}
+          INPUT_RELEASE_TYPE: ${{ inputs.release_type || '' }}
+          INPUT_VERSION_TAG: ${{ inputs.version_tag || '' }}
+        run: |
+          set -euo pipefail
+
+          RAW_VERSION=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r' | xargs)
+          PUBSPEC_NAME="${RAW_VERSION%%+*}"
+          if [[ "${RAW_VERSION}" == *"+"* ]]; then
+            PUBSPEC_CODE="${RAW_VERSION##*+}"
+          else
+            PUBSPEC_CODE="1"
+          fi
+          if ! [[ "${PUBSPEC_CODE}" =~ ^[0-9]+$ ]]; then
+            PUBSPEC_CODE="1"
+          fi
+
+          # 保证每次构建 versionCode 单调递增，Android 可平滑覆盖升级
+          BUILD_NUMBER=$((PUBSPEC_CODE + RUN_NUMBER - 1))
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          normalize_build_name() {
+            local raw="${1#v}"
+            local numeric="${raw%%-*}"
+            if [[ "${numeric}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "${numeric}"
+            elif [[ "${numeric}" =~ ^[0-9]+\.[0-9]+$ ]]; then
+              echo "${numeric}.0"
+            elif [[ "${numeric}" =~ ^[0-9]+$ ]]; then
+              echo "${numeric}.0.0"
+            else
+              local fallback="${PUBSPEC_NAME%%-*}"
+              if [[ "${fallback}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "${fallback}"
+              else
+                echo "0.1.0"
+              fi
+            fi
+          }
+
+          if [[ "${EVENT_NAME}" == "push" && "${FULL_REF}" == refs/tags/v* ]]; then
+            IS_PRERELEASE="false"
+            RELEASE_TAG="${REF_NAME}"
+            ASSET_VERSION="${RELEASE_TAG}"
+            BUILD_NAME="$(normalize_build_name "${RELEASE_TAG}")"
+            RELEASE_TITLE="Cat App ${RELEASE_TAG}"
+          elif [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INPUT_RELEASE_TYPE}" == "release" ]]; then
+            IS_PRERELEASE="false"
+            TRIMMED_TAG="$(printf '%s' "${INPUT_VERSION_TAG}" | xargs)"
+            if [[ -n "${TRIMMED_TAG}" ]]; then
+              RELEASE_TAG="${TRIMMED_TAG}"
+            else
+              RELEASE_TAG="v${PUBSPEC_NAME}"
+            fi
+            ASSET_VERSION="${RELEASE_TAG}"
+            BUILD_NAME="$(normalize_build_name "${RELEASE_TAG}")"
+            RELEASE_TITLE="Cat App ${RELEASE_TAG}"
+          else
+            IS_PRERELEASE="true"
+            RELEASE_TAG="latest"
+            ASSET_VERSION="latest"
+            BUILD_NAME="$(normalize_build_name "${PUBSPEC_NAME}")"
+            RELEASE_TITLE="Cat App Latest (${BUILD_NAME}+${BUILD_NUMBER} · ${SHORT_SHA})"
+          fi
+
+          {
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "asset_version=${ASSET_VERSION}"
+            echo "build_name=${BUILD_NAME}"
+            echo "build_number=${BUILD_NUMBER}"
+            echo "release_title=${RELEASE_TITLE}"
+            echo "short_sha=${SHORT_SHA}"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "Release Tag   : ${RELEASE_TAG}"
+          echo "Prerelease    : ${IS_PRERELEASE}"
+          echo "Build Version : ${BUILD_NAME}+${BUILD_NUMBER}"
+          echo "Release Title : ${RELEASE_TITLE}"
+
+  build-android:
+    name: Build Android APKs
+    needs: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      signing_mode: ${{ steps.signing.outputs.signing_mode }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Configure Gradle memory for CI runner
+        run: |
+          mkdir -p "${HOME}/.gradle"
+          cat <<'EOF' >> "${HOME}/.gradle/gradle.properties"
+          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError
+          org.gradle.daemon=false
+          EOF
+
+      - name: Configure Android signing
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+
+          present=0
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then present=$((present + 1)); fi
+          if [ -n "${ANDROID_KEYSTORE_PASSWORD}" ]; then present=$((present + 1)); fi
+          if [ -n "${ANDROID_KEY_PASSWORD}" ]; then present=$((present + 1)); fi
+          if [ -n "${ANDROID_KEY_ALIAS}" ]; then present=$((present + 1)); fi
+
+          if [ "${present}" -eq 4 ]; then
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > android/upload-keystore.jks
+            if ! keytool -list -keystore android/upload-keystore.jks -alias "${ANDROID_KEY_ALIAS}" -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null 2>&1; then
+              echo "::error::Android Keystore 校验失败！请检查 ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD 与 ANDROID_KEY_ALIAS 是否正确匹配。"
+              exit 1
+            fi
+            python3 - <<'PY'
+          import os
+
+          def esc(value: str) -> str:
+              return value.replace("\\", "\\\\").replace("\r", "").replace("\n", "")
+
+          with open("android/key.properties", "w", encoding="utf-8") as f:
+              f.write(f"storePassword={esc(os.environ['ANDROID_KEYSTORE_PASSWORD'])}\n")
+              f.write(f"keyPassword={esc(os.environ['ANDROID_KEY_PASSWORD'])}\n")
+              f.write(f"keyAlias={esc(os.environ['ANDROID_KEY_ALIAS'].strip())}\n")
+              f.write("storeFile=upload-keystore.jks\n")
+          PY
+            echo "signing_mode=release" >> "${GITHUB_OUTPUT}"
+            echo "REQUIRE_RELEASE_SIGNING=true" >> "${GITHUB_ENV}"
+            echo "已启用 Android 正式签名（Release Keystore）。"
+          elif [ "${present}" -gt 0 ]; then
+            echo "::error::Android 签名 Secrets 配置不完整（已配置 ${present}/4 项）。请同时配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_PASSWORD、ANDROID_KEY_ALIAS。"
+            exit 1
+          else
+            if [ "${IS_PRERELEASE}" = "false" ]; then
+              echo "::error::正式版发布（v* 标签）要求配置 Android 正式签名 Secrets！请先在本地运行 tool/setup_android_signing.ps1，并将 4 个 ANDROID_KEYSTORE_* Secrets 添加到 GitHub 仓库。"
+              exit 1
+            fi
+            echo "::warning::未配置 Android 正式签名 Secrets，当前 latest 预发布包暂使用 debug 密钥签名。配置好 4 个 Secrets 后，下次 push 即自动切换为正式签名。"
+            echo "signing_mode=debug" >> "${GITHUB_OUTPUT}"
+            echo "REQUIRE_RELEASE_SIGNING=false" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Android arm64 and universal APKs
+        env:
+          BUILD_NAME: ${{ needs.prepare.outputs.build_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          ASSET_VERSION: ${{ needs.prepare.outputs.asset_version }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          DART_DEFINES=()
+          if [ -n "${SUPABASE_URL:-}" ]; then
+            DART_DEFINES+=("--dart-define=SUPABASE_URL=${SUPABASE_URL}")
+          fi
+          if [ -n "${SUPABASE_PUBLISHABLE_KEY:-}" ]; then
+            DART_DEFINES+=("--dart-define=SUPABASE_PUBLISHABLE_KEY=${SUPABASE_PUBLISHABLE_KEY}")
+          fi
+
+          echo "=== Building Android arm64-v8a APK ==="
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name="${BUILD_NAME}" \
+            --build-number="${BUILD_NUMBER}" \
+            ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "dist/${APP_NAME}-${ASSET_VERSION}-android-arm64.apk"
+
+          echo "=== Building Android universal APK ==="
+          flutter build apk --release \
+            --build-name="${BUILD_NAME}" \
+            --build-number="${BUILD_NUMBER}" \
+            ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "dist/${APP_NAME}-${ASSET_VERSION}-android-universal.apk"
+
+          ls -lh dist/
+
+      - name: Clean up temporary keystore files
+        if: always()
+        run: rm -f android/upload-keystore.jks android/key.properties
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    name: Build Windows Portable Zip
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build and package Windows release
+        shell: pwsh
+        env:
+          BUILD_NAME: ${{ needs.prepare.outputs.build_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          ASSET_VERSION: ${{ needs.prepare.outputs.asset_version }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $dartDefines = @()
+          if ($env:SUPABASE_URL) {
+            $dartDefines += "--dart-define=SUPABASE_URL=$($env:SUPABASE_URL)"
+          }
+          if ($env:SUPABASE_PUBLISHABLE_KEY) {
+            $dartDefines += "--dart-define=SUPABASE_PUBLISHABLE_KEY=$($env:SUPABASE_PUBLISHABLE_KEY)"
+          }
+
+          flutter build windows --release `
+            --build-name="$env:BUILD_NAME" `
+            --build-number="$env:BUILD_NUMBER" `
+            @dartDefines
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          $stageRoot = 'build/windows/package'
+          $appFolder = Join-Path $stageRoot $env:APP_NAME
+          if (Test-Path $stageRoot) {
+            Remove-Item $stageRoot -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $appFolder | Out-Null
+          Copy-Item -Path 'build/windows/x64/runner/Release/*' -Destination $appFolder -Recurse -Force
+
+          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          $zipPath = "dist/$($env:APP_NAME)-$($env:ASSET_VERSION)-windows-x64.zip"
+          if (Test-Path $zipPath) {
+            Remove-Item $zipPath -Force
+          }
+          Compress-Archive -Path $appFolder -DestinationPath $zipPath -CompressionLevel Optimal
+          Get-Item $zipPath | Format-Table Name, Length -AutoSize
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build-ios:
+    name: Build iOS Unsigned IPA
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build iOS release (no codesign) and package IPA
+        env:
+          BUILD_NAME: ${{ needs.prepare.outputs.build_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          ASSET_VERSION: ${{ needs.prepare.outputs.asset_version }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+
+          DART_DEFINES=()
+          if [ -n "${SUPABASE_URL:-}" ]; then
+            DART_DEFINES+=("--dart-define=SUPABASE_URL=${SUPABASE_URL}")
+          fi
+          if [ -n "${SUPABASE_PUBLISHABLE_KEY:-}" ]; then
+            DART_DEFINES+=("--dart-define=SUPABASE_PUBLISHABLE_KEY=${SUPABASE_PUBLISHABLE_KEY}")
+          fi
+
+          flutter build ios --release --no-codesign \
+            --build-name="${BUILD_NAME}" \
+            --build-number="${BUILD_NUMBER}" \
+            ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
+
+          rm -rf build/ios/ipa-staging dist
+          mkdir -p build/ios/ipa-staging/Payload dist
+          ditto build/ios/iphoneos/Runner.app build/ios/ipa-staging/Payload/Runner.app
+          (
+            cd build/ios/ipa-staging
+            zip -ry -9 "${GITHUB_WORKSPACE}/dist/${APP_NAME}-${ASSET_VERSION}-ios-unsigned.ipa" Payload
+          )
+          ls -lh dist/
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - prepare
+      - build-android
+      - build-windows
+      - build-ios
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums and release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          ASSET_VERSION: ${{ needs.prepare.outputs.asset_version }}
+          BUILD_NAME: ${{ needs.prepare.outputs.build_name }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+          ANDROID_SIGNING_MODE: ${{ needs.build-android.outputs.signing_mode }}
+        run: |
+          set -euo pipefail
+
+          (cd release-assets && sha256sum * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+
+          if [ "${ANDROID_SIGNING_MODE}" = "release" ]; then
+            SIGNING_NOTE="✅ **Android 签名**：已使用正式签名密钥（支持后续同签名版本平滑覆盖升级）"
+          else
+            SIGNING_NOTE="⚠️ **Android 签名**：当前仓库尚未配置正式签名 Secrets，本预发布包暂用 debug 密钥签名；配置 4 个 \`ANDROID_KEYSTORE_*\` Secrets 后将自动切换正式签名。"
+          fi
+
+          BUILD_TIME_CST=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S CST')
+
+          cat <<EOF > release_notes.md
+          ## 构建信息
+
+          - **版本号**：\`${BUILD_NAME}+${BUILD_NUMBER}\`
+          - **对应提交**：\`${SHORT_SHA}\`
+          - **构建时间**：${BUILD_TIME_CST}
+          - ${SIGNING_NOTE}
+
+          ## 安装包下载说明
+
+          | 平台 | 文件名 | 说明 |
+          |---|---|---|
+          | **Android（推荐）** | \`${APP_NAME}-${ASSET_VERSION}-android-arm64.apk\` | 64 位精简包，体积更小，适合绝大多数现代安卓手机 |
+          | **Android（通用）** | \`${APP_NAME}-${ASSET_VERSION}-android-universal.apk\` | 全架构通用包（arm64 + armv7 + x86_64），旧设备或模拟器兜底 |
+          | **Windows** | \`${APP_NAME}-${ASSET_VERSION}-windows-x64.zip\` | 64 位便携版压缩包，解压后双击 \`cat_app/cat_app.exe\` 即可运行 |
+          | **iOS（未签名）** | \`${APP_NAME}-${ASSET_VERSION}-ios-unsigned.ipa\` | 未签名包，需通过 AltStore / Sideloadly / TrollStore 等自签工具安装 |
+          | **完整性校验** | \`SHA256SUMS.txt\` | 所有安装包的 SHA-256 校验值 |
+          EOF
+
+          if [ "${IS_PRERELEASE}" = "false" ]; then
+            AUTO_NOTES=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="${RELEASE_TAG}" \
+              -f target_commitish="${GITHUB_SHA}" \
+              --jq '.body' 2>/dev/null || true)
+            if [ -n "${AUTO_NOTES}" ]; then
+              {
+                echo ""
+                echo "## 更新内容"
+                echo ""
+                echo "${AUTO_NOTES}"
+              } >> release_notes.md
+            fi
+          fi
+
+          cat release_notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
+        run: |
+          set -euo pipefail
+
+          # latest 预发布版需要将 latest 标签强制移动到当前最新提交
+          if [ "${RELEASE_TAG}" = "latest" ]; then
+            git tag -f latest "${GITHUB_SHA}"
+            git push --force origin "refs/tags/latest"
+          fi
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Updating existing release: ${RELEASE_TAG}"
+            mapfile -t old_assets < <(gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name')
+            for asset in ${old_assets[@]+"${old_assets[@]}"}; do
+              if [ -n "${asset}" ]; then
+                gh release delete-asset "${RELEASE_TAG}" "${asset}" --yes
+              fi
+            done
+
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              gh release edit "${RELEASE_TAG}" \
+                --title "${RELEASE_TITLE}" \
+                --notes-file release_notes.md \
+                --prerelease
+            else
+              gh release edit "${RELEASE_TAG}" \
+                --title "${RELEASE_TITLE}" \
+                --notes-file release_notes.md \
+                --prerelease=false \
+                --latest
+            fi
+
+            gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+          else
+            echo "Creating new release: ${RELEASE_TAG}"
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              gh release create "${RELEASE_TAG}" release-assets/* \
+                --target "${GITHUB_SHA}" \
+                --title "${RELEASE_TITLE}" \
+                --notes-file release_notes.md \
+                --prerelease
+            else
+              gh release create "${RELEASE_TAG}" release-assets/* \
+                --target "${GITHUB_SHA}" \
+                --title "${RELEASE_TITLE}" \
+                --notes-file release_notes.md \
+                --latest
+            fi
+          fi
