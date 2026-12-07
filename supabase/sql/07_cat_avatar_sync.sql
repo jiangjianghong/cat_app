@@ -1,0 +1,11 @@
+-- ============================================================================
+-- 07_cat_avatar_sync.sql
+-- 猫咪头像云同步参考脚本（与 supabase/migrations/20261208000001_cat_avatar_sync.sql 保持一致）
+-- ============================================================================
+
+-- 详细执行语句见 supabase/migrations/20261208000001_cat_avatar_sync.sql
+-- 核心变更：
+-- 1. public.cats 新增 avatar_version TEXT NULL 字段
+-- 2. 新增私有 Storage 桶 cat-avatars（单张上限 1 MB，仅同猫成员可读写删）
+-- 3. private.is_cat_member_avatar_object(name) + storage.objects 四条 RLS 策略
+-- 4. upsert_cat 与 pull_sync_bundle 支持 avatar_version（记录照片 records.photo_paths 仍严格不同步）

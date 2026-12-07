@@ -16,10 +16,10 @@ import 'cloud_models.dart';
 /// 本地优先（Drift SQLite）+ 增量云同步 + Realtime 私有 Broadcast 引擎。
 ///
 /// 核心保障：
-/// 1. 照片永远不同步：远端更新严格保留本机 `cats.avatarPath` 与 `records.photoPaths`。
+/// 1. 猫咪头像按版本号云同步；记录照片永远不同步（严格保留本机 `records.photoPaths`）。
 /// 2. 布局永远不同步：`tiles` 仅存本地；新拉取到的共享猫咪自动在本地铺设默认 4 块磁贴。
-/// 3. 免费版省额度：每次同步仅 1 次 `pull_sync_bundle` RPC，按猫维护游标；Realtime
-///    采用私有 Broadcast 轻量信号，忽略本人触发的回声。
+/// 3. 免费版省额度：每次同步仅 1 次 `pull_sync_bundle` RPC，按猫维护游标；头像仅在版本变更时
+///    按需上传/下载；Realtime 采用私有 Broadcast 轻量信号，忽略本人触发的回声。
 class SyncEngine {
   SyncEngine({
     required this._db,
@@ -71,6 +71,10 @@ class SyncEngine {
   bool _disposed = false;
   bool _syncing = false;
   bool _rerunRequested = false;
+  bool _rerunForceFullPull = false;
+  Completer<void>? _activeSyncCompleter;
+  Object? _lastSyncError;
+  final Set<String> _attemptedAvatarBackfills = <String>{};
   String? _activeUserId;
   bool _awaitingLocalMergeDecision = false;
 
@@ -301,25 +305,49 @@ class SyncEngine {
   }
 
   /// 执行一次完整的「先推后拉 + 订阅对齐」同步循环（串行单飞防重入）。
-  Future<void> syncNow() async {
+  ///
+  /// - [forceFullPull] 为 `true` 时忽略本地游标，强制向云端完整对齐所有数据与头像。
+  /// - [rethrowOnError] 为 `true` 时在记录错误状态后继续抛出异常，便于手动刷新弹出提示。
+  Future<void> syncNow({
+    bool forceFullPull = false,
+    bool rethrowOnError = false,
+  }) async {
     if (_disposed || !isSignedIn || _awaitingLocalMergeDecision) return;
     if (_syncing) {
       _rerunRequested = true;
+      if (forceFullPull) _rerunForceFullPull = true;
+      final Future<void>? active = _activeSyncCompleter?.future;
+      if (active != null) {
+        await active;
+      }
+      if (rethrowOnError && _lastSyncError != null) {
+        throw _lastSyncError!;
+      }
       return;
     }
 
     _syncing = true;
+    _lastSyncError = null;
+    final Completer<void> completer = Completer<void>();
+    _activeSyncCompleter = completer;
     _retryTimer?.cancel();
     _emitState(_state.copyWith(status: SyncStatus.syncing, clearError: true));
 
+    bool nextForceFullPull = forceFullPull;
+    Object? caughtError;
+    StackTrace? caughtStack;
     try {
       do {
         _rerunRequested = false;
+        final bool runFullPull = nextForceFullPull || _rerunForceFullPull;
+        nextForceFullPull = false;
+        _rerunForceFullPull = false;
+
         final String? uid = _gateway.currentUser?.id;
         if (uid == null) break;
 
         await _pushOutbox();
-        await _pullAndMerge(uid);
+        await _pullAndMerge(uid, forceFullPull: runFullPull);
         await _refreshRealtimeSubscriptions();
       } while (_rerunRequested && !_disposed && isSignedIn);
 
@@ -333,7 +361,10 @@ class SyncEngine {
           ),
         );
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
+      caughtError = error;
+      caughtStack = stackTrace;
+      _lastSyncError = error;
       _consecutiveFailures++;
       if (!_disposed && isSignedIn) {
         _emitState(
@@ -346,6 +377,16 @@ class SyncEngine {
       }
     } finally {
       _syncing = false;
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+      if (identical(_activeSyncCompleter, completer)) {
+        _activeSyncCompleter = null;
+      }
+    }
+
+    if (rethrowOnError && caughtError != null) {
+      Error.throwWithStackTrace(caughtError, caughtStack!);
     }
   }
 
@@ -422,19 +463,145 @@ class SyncEngine {
       return;
     }
 
-    final RemoteCatRow remote = await _gateway.upsertCat(
-      id: local.id,
-      name: local.name,
-      birthday: local.birthday,
-      gender: local.gender.name,
-      breed: local.breed,
-      isNeutered: local.isNeutered,
-      adoptedAt: local.adoptedAt,
-      themeColorIndex: local.themeColorIndex,
-      createdAt: local.createdAt,
-      updatedAt: local.updatedAt,
-      deletedAt: local.deletedAt,
-    );
+    final CatCloudMetaData? prevMeta = await (_db.select(
+      _db.catCloudMeta,
+    )..where((CatCloudMeta m) => m.catId.equals(local.id))).getSingleOrNull();
+
+    final String? localAvatarPath =
+        local.avatarPath?.trim().isNotEmpty == true ? local.avatarPath!.trim() : null;
+
+    RemoteCatRow remote;
+    String? syncedAvatarVersion = prevMeta?.syncedAvatarVersion;
+    String? syncedAvatarPath = prevMeta?.syncedAvatarPath;
+
+    if (local.deletedAt != null) {
+      remote = await _gateway.upsertCat(
+        id: local.id,
+        name: local.name,
+        birthday: local.birthday,
+        gender: local.gender.name,
+        breed: local.breed,
+        isNeutered: local.isNeutered,
+        adoptedAt: local.adoptedAt,
+        themeColorIndex: local.themeColorIndex,
+        createdAt: local.createdAt,
+        updatedAt: local.updatedAt,
+        deletedAt: local.deletedAt,
+      );
+      if (prevMeta?.syncedAvatarVersion != null) {
+        try {
+          await _gateway.deleteCatAvatar(local.id);
+        } catch (_) {
+          // 软删猫后清理云端头像失败不阻断同步主流程。
+        }
+      }
+      syncedAvatarVersion = null;
+      syncedAvatarPath = null;
+    } else if (localAvatarPath == null) {
+      remote = await _gateway.upsertCat(
+        id: local.id,
+        name: local.name,
+        birthday: local.birthday,
+        gender: local.gender.name,
+        breed: local.breed,
+        isNeutered: local.isNeutered,
+        adoptedAt: local.adoptedAt,
+        themeColorIndex: local.themeColorIndex,
+        createdAt: local.createdAt,
+        updatedAt: local.updatedAt,
+        deletedAt: null,
+        avatarVersion: null,
+        updateAvatar: true,
+      );
+      if (prevMeta?.syncedAvatarVersion != null) {
+        try {
+          await _gateway.deleteCatAvatar(local.id);
+        } catch (_) {
+          // 移除云端旧头像文件失败不阻断元数据对齐。
+        }
+      }
+      syncedAvatarVersion = remote.avatarVersion;
+      syncedAvatarPath = remote.avatarVersion == null ? null : syncedAvatarPath;
+    } else if (prevMeta?.syncedToCloud == true &&
+        prevMeta?.syncedAvatarPath == localAvatarPath &&
+        prevMeta?.syncedAvatarVersion != null) {
+      // 头像文件未发生变化，直接同步其余资料并沿用已有云端版本号，避免重复上传。
+      remote = await _gateway.upsertCat(
+        id: local.id,
+        name: local.name,
+        birthday: local.birthday,
+        gender: local.gender.name,
+        breed: local.breed,
+        isNeutered: local.isNeutered,
+        adoptedAt: local.adoptedAt,
+        themeColorIndex: local.themeColorIndex,
+        createdAt: local.createdAt,
+        updatedAt: local.updatedAt,
+        deletedAt: null,
+        avatarVersion: prevMeta!.syncedAvatarVersion,
+        updateAvatar: true,
+      );
+      syncedAvatarVersion = remote.avatarVersion ?? prevMeta.syncedAvatarVersion;
+      syncedAvatarPath = localAvatarPath;
+    } else {
+      final Uint8List? avatarBytes = await _photos.readBytes(localAvatarPath);
+      if (avatarBytes == null || avatarBytes.isEmpty) {
+        // 本机图片缺失时只同步文字档案，不覆盖云端已有头像，并记录路径避免反复补传。
+        remote = await _gateway.upsertCat(
+          id: local.id,
+          name: local.name,
+          birthday: local.birthday,
+          gender: local.gender.name,
+          breed: local.breed,
+          isNeutered: local.isNeutered,
+          adoptedAt: local.adoptedAt,
+          themeColorIndex: local.themeColorIndex,
+          createdAt: local.createdAt,
+          updatedAt: local.updatedAt,
+          deletedAt: null,
+          updateAvatar: false,
+        );
+        syncedAvatarVersion = remote.avatarVersion ?? prevMeta?.syncedAvatarVersion;
+        syncedAvatarPath = localAvatarPath;
+      } else {
+        final String nextVersion = _avatarFingerprint(avatarBytes);
+        if (prevMeta?.syncedToCloud != true) {
+          // 新猫首次上云须先建立云端 cats 与 cat_members，使 Storage RLS 成员校验通过。
+          await _gateway.upsertCat(
+            id: local.id,
+            name: local.name,
+            birthday: local.birthday,
+            gender: local.gender.name,
+            breed: local.breed,
+            isNeutered: local.isNeutered,
+            adoptedAt: local.adoptedAt,
+            themeColorIndex: local.themeColorIndex,
+            createdAt: local.createdAt,
+            updatedAt: local.updatedAt,
+            deletedAt: null,
+            updateAvatar: false,
+          );
+        }
+        await _gateway.uploadCatAvatar(catId: local.id, bytes: avatarBytes);
+        remote = await _gateway.upsertCat(
+          id: local.id,
+          name: local.name,
+          birthday: local.birthday,
+          gender: local.gender.name,
+          breed: local.breed,
+          isNeutered: local.isNeutered,
+          adoptedAt: local.adoptedAt,
+          themeColorIndex: local.themeColorIndex,
+          createdAt: local.createdAt,
+          updatedAt: local.updatedAt,
+          deletedAt: null,
+          avatarVersion: nextVersion,
+          updateAvatar: true,
+        );
+        syncedAvatarVersion = remote.avatarVersion ?? nextVersion;
+        syncedAvatarPath = localAvatarPath;
+      }
+    }
 
     await _db.transaction(() async {
       await _db
@@ -445,6 +612,8 @@ class SyncEngine {
               shareCode: Value<String?>(remote.shareCode),
               ownerId: Value<String?>(remote.ownerId),
               myRole: Value<String?>(remote.myRole.wireValue),
+              syncedAvatarVersion: Value<String?>(syncedAvatarVersion),
+              syncedAvatarPath: Value<String?>(syncedAvatarPath),
               syncedToCloud: const Value<bool>(true),
             ),
           );
@@ -562,16 +731,25 @@ class SyncEngine {
         .go();
   }
 
-  Future<void> _pullAndMerge(String userId) async {
+  Future<void> _pullAndMerge(String userId, {bool forceFullPull = false}) async {
     final List<CatCloudMetaData> metas = await _db.select(_db.catCloudMeta).get();
-    final Map<String, String> cursors = <String, String>{
-      for (final CatCloudMetaData m in metas)
-        if (m.lastCursor != null && m.lastCursor!.isNotEmpty)
-          m.catId: m.lastCursor!,
-    };
+    final Map<String, CatCloudMetaData> prevMetaByCatId =
+        <String, CatCloudMetaData>{
+          for (final CatCloudMetaData m in metas) m.catId: m,
+        };
+    final Map<String, String> cursors = forceFullPull
+        ? const <String, String>{}
+        : <String, String>{
+            for (final CatCloudMetaData m in metas)
+              if (m.lastCursor != null && m.lastCursor!.isNotEmpty)
+                m.catId: m.lastCursor!,
+          };
 
     final SyncBundle bundle = await _gateway.pullSyncBundle(cursors);
     final Set<String> photosToCleanup = <String>{};
+    final List<_AvatarDownloadTask> avatarsToDownload = <_AvatarDownloadTask>[];
+    final List<({String catId, String localPath})> avatarBackfillCandidates =
+        <({String catId, String localPath})>[];
     final int nowMs = _now().millisecondsSinceEpoch;
 
     await _db.transaction(() async {
@@ -639,12 +817,19 @@ class SyncEngine {
         }
       }
 
-      // 4. 合并远端猫咪（严保本地 avatarPath 与 sortOrder，新猫自动铺默认磁贴）
+      // 4. 合并远端猫咪（严保本地 sortOrder，按版本同步猫咪头像，新猫自动铺默认磁贴）
       int nextSortOrder = await _maxCatSortOrder() + 1;
       for (final RemoteCatRow rc in bundle.cats) {
         final Cat? local = await (_db.select(
           _db.cats,
         )..where((Cats c) => c.id.equals(rc.id))).getSingleOrNull();
+        final CatCloudMetaData? prevMeta = prevMetaByCatId[rc.id];
+        final String? remoteAvatarVersion =
+            rc.avatarVersion?.trim().isNotEmpty == true
+            ? rc.avatarVersion!.trim()
+            : null;
+        String? nextSyncedAvatarVersion = prevMeta?.syncedAvatarVersion;
+        String? nextSyncedAvatarPath = prevMeta?.syncedAvatarPath;
 
         if (local == null) {
           if (rc.deletedAt == null) {
@@ -668,6 +853,16 @@ class SyncEngine {
                   ),
                 );
             await _seedDefaultTilesIfEmpty(rc.id, nowMs);
+            if (remoteAvatarVersion != null) {
+              avatarsToDownload.add(
+                _AvatarDownloadTask(
+                  catId: rc.id,
+                  version: remoteAvatarVersion,
+                  existingLocalPath: null,
+                  verifyOnlyIfMissing: false,
+                ),
+              );
+            }
           }
         } else if (rc.deletedAt != null) {
           if (local.deletedAt == null) {
@@ -675,23 +870,82 @@ class SyncEngine {
               await _softDeleteLocalCatCascadeInTx(rc.id, rc.deletedAt!),
             );
           }
-        } else if (!outboxCatIds.contains(rc.id) &&
-            rc.updatedAt >= local.updatedAt) {
-          // 注意：显式不传 avatarPath 与 sortOrder，绝对保留本机头像与个人排序！
-          await (_db.update(
-            _db.cats,
-          )..where((Cats c) => c.id.equals(rc.id))).write(
-            CatsCompanion(
-              name: Value<String>(rc.name),
-              birthday: Value<int?>(rc.birthday),
-              gender: Value<Gender>(_parseGender(rc.gender)),
-              breed: Value<String?>(rc.breed),
-              isNeutered: Value<bool>(rc.isNeutered),
-              adoptedAt: Value<int?>(rc.adoptedAt),
-              themeColorIndex: Value<int>(rc.themeColorIndex),
-              updatedAt: Value<int>(rc.updatedAt),
-            ),
-          );
+          nextSyncedAvatarVersion = null;
+          nextSyncedAvatarPath = null;
+        } else if (!outboxCatIds.contains(rc.id)) {
+          final String? localAvatarPath =
+              local.avatarPath?.trim().isNotEmpty == true
+              ? local.avatarPath!.trim()
+              : null;
+          bool clearLocalAvatar = false;
+
+          if (remoteAvatarVersion != null) {
+            final bool versionMatches =
+                prevMeta?.syncedAvatarVersion == remoteAvatarVersion &&
+                localAvatarPath != null;
+            avatarsToDownload.add(
+              _AvatarDownloadTask(
+                catId: rc.id,
+                version: remoteAvatarVersion,
+                existingLocalPath: localAvatarPath,
+                verifyOnlyIfMissing: versionMatches,
+              ),
+            );
+          } else if (localAvatarPath != null) {
+            if (prevMeta?.syncedAvatarVersion != null &&
+                rc.updatedAt >= local.updatedAt) {
+              // 之前同步过头像，远端现在已清除头像 -> 同步移除本机头像。
+              clearLocalAvatar = true;
+              photosToCleanup.add(localAvatarPath);
+              nextSyncedAvatarVersion = null;
+              nextSyncedAvatarPath = null;
+            } else if (prevMeta?.syncedAvatarVersion == null &&
+                prevMeta?.syncedAvatarPath == null &&
+                !_attemptedAvatarBackfills.contains('${rc.id}:$localAvatarPath')) {
+              // 旧版本已上云的猫在本机有头像但尚未上传过 -> 事务外确认文件可读后再入队补传。
+              avatarBackfillCandidates.add((
+                catId: rc.id,
+                localPath: localAvatarPath,
+              ));
+            }
+          }
+
+          if (rc.updatedAt >= local.updatedAt || clearLocalAvatar) {
+            // 注意：显式不传 sortOrder，绝对保留个人猫咪排序！
+            await (_db.update(
+              _db.cats,
+            )..where((Cats c) => c.id.equals(rc.id))).write(
+              CatsCompanion(
+                name: rc.updatedAt >= local.updatedAt
+                    ? Value<String>(rc.name)
+                    : const Value<String>.absent(),
+                avatarPath: clearLocalAvatar
+                    ? const Value<String?>(null)
+                    : const Value<String?>.absent(),
+                birthday: rc.updatedAt >= local.updatedAt
+                    ? Value<int?>(rc.birthday)
+                    : const Value<int?>.absent(),
+                gender: rc.updatedAt >= local.updatedAt
+                    ? Value<Gender>(_parseGender(rc.gender))
+                    : const Value<Gender>.absent(),
+                breed: rc.updatedAt >= local.updatedAt
+                    ? Value<String?>(rc.breed)
+                    : const Value<String?>.absent(),
+                isNeutered: rc.updatedAt >= local.updatedAt
+                    ? Value<bool>(rc.isNeutered)
+                    : const Value<bool>.absent(),
+                adoptedAt: rc.updatedAt >= local.updatedAt
+                    ? Value<int?>(rc.adoptedAt)
+                    : const Value<int?>.absent(),
+                themeColorIndex: rc.updatedAt >= local.updatedAt
+                    ? Value<int>(rc.themeColorIndex)
+                    : const Value<int>.absent(),
+                updatedAt: rc.updatedAt >= local.updatedAt
+                    ? Value<int>(rc.updatedAt)
+                    : const Value<int>.absent(),
+              ),
+            );
+          }
         }
 
         await _db
@@ -703,6 +957,8 @@ class SyncEngine {
                 ownerId: Value<String?>(rc.ownerId),
                 myRole: Value<String?>(rc.myRole.wireValue),
                 lastCursor: Value<String?>(bundle.serverNow),
+                syncedAvatarVersion: Value<String?>(nextSyncedAvatarVersion),
+                syncedAvatarPath: Value<String?>(nextSyncedAvatarPath),
                 syncedToCloud: const Value<bool>(true),
               ),
             );
@@ -839,11 +1095,145 @@ class SyncEngine {
       }
     });
 
+    await _downloadPendingAvatars(avatarsToDownload, photosToCleanup);
     await _deletePhotosBestEffort(photosToCleanup);
+    if (avatarBackfillCandidates.isNotEmpty) {
+      bool queuedAny = false;
+      for (final ({String catId, String localPath}) candidate
+          in avatarBackfillCandidates) {
+        final String key = '${candidate.catId}:${candidate.localPath}';
+        _attemptedAvatarBackfills.add(key);
+        try {
+          final Uint8List? bytes = await _photos.readBytes(candidate.localPath);
+          if (bytes != null && bytes.isNotEmpty) {
+            await _db
+                .into(_db.syncOutbox)
+                .insertOnConflictUpdate(
+                  SyncOutboxCompanion.insert(
+                    entityType: 'cat',
+                    entityId: candidate.catId,
+                    queuedAt: _now().millisecondsSinceEpoch,
+                  ),
+                );
+            queuedAny = true;
+          }
+        } catch (_) {
+          // 读取失败则不补传，避免死循环。
+        }
+      }
+      if (queuedAny) {
+        _rerunRequested = true;
+      }
+    }
     _emitState(
       _state.copyWith(incomingInvitesCount: bundle.incomingInvitesCount),
     );
     _sharingEventController.add('bundle_applied');
+  }
+
+  Future<void> _downloadPendingAvatars(
+    List<_AvatarDownloadTask> tasks,
+    Set<String> photosToCleanup,
+  ) async {
+    for (final _AvatarDownloadTask task in tasks) {
+      if (_disposed || !isSignedIn) return;
+      if (task.verifyOnlyIfMissing && task.existingLocalPath != null) {
+        try {
+          final Uint8List? existing = await _photos.readBytes(
+            task.existingLocalPath!,
+          );
+          if (existing != null && existing.isNotEmpty) {
+            continue;
+          }
+        } catch (_) {
+          // 本地读取失败则尝试重新下载云端头像。
+        }
+      }
+
+      Uint8List? bytes;
+      try {
+        bytes = await _gateway.downloadCatAvatar(
+          task.catId,
+          cacheNonce: task.version,
+        );
+      } catch (_) {
+        // 单只猫头像下载失败不阻断其它文本与记录同步，下次同步自动重试。
+        continue;
+      }
+      if (bytes == null || bytes.isEmpty || _disposed || !isSignedIn) continue;
+
+      List<String> committed;
+      try {
+        committed = await _photos.commit(<PendingPhoto>[
+          PendingPhoto(sourceName: 'avatar.jpg', bytes: bytes),
+        ]);
+      } catch (_) {
+        continue;
+      }
+      if (committed.length != 1 || committed.single.trim().isEmpty) continue;
+      final String newPath = committed.single;
+
+      bool applied = false;
+      String? obsoletePath;
+      await _db.transaction(() async {
+        final Cat? currentCat = await (_db.select(
+          _db.cats,
+        )..where((Cats c) => c.id.equals(task.catId))).getSingleOrNull();
+        final SyncOutboxData? pendingLocalEdit = await (_db.select(
+          _db.syncOutbox,
+        )..where(
+              (SyncOutbox o) =>
+                  o.entityType.equals('cat') & o.entityId.equals(task.catId),
+            ))
+            .getSingleOrNull();
+
+        if (currentCat == null ||
+            currentCat.deletedAt != null ||
+            pendingLocalEdit != null) {
+          return;
+        }
+        obsoletePath = currentCat.avatarPath?.trim();
+        await (_db.update(
+          _db.cats,
+        )..where((Cats c) => c.id.equals(task.catId))).write(
+          CatsCompanion(avatarPath: Value<String?>(newPath)),
+        );
+        await (_db.update(
+          _db.catCloudMeta,
+        )..where((CatCloudMeta m) => m.catId.equals(task.catId))).write(
+          CatCloudMetaCompanion(
+            syncedAvatarVersion: Value<String?>(task.version),
+            syncedAvatarPath: Value<String?>(newPath),
+          ),
+        );
+        applied = true;
+      });
+
+      if (!applied) {
+        photosToCleanup.add(newPath);
+      } else if (obsoletePath != null &&
+          obsoletePath!.isNotEmpty &&
+          obsoletePath != newPath) {
+        photosToCleanup.add(obsoletePath!);
+      }
+    }
+  }
+
+  /// 为头像字节生成稳定且紧凑的内容指纹（用于增量对比与绕过缓存）。
+  static String _avatarFingerprint(Uint8List bytes) {
+    // 双独立 32-bit FNV-1a 折叠哈希，兼容 Dart VM 与 Web JS 53-bit 安全整数。
+    int h1 = 0x811c9dc5;
+    int h2 = 0x01000193;
+    for (int i = 0; i < bytes.length; i++) {
+      final int b = bytes[i];
+      h1 ^= b;
+      h1 = (h1 * 0x01000193) & 0xffffffff;
+      h2 ^= (b + i) & 0xff;
+      h2 = (h2 * 0x85ebca6b) & 0xffffffff;
+    }
+    final String hex1 = h1.toRadixString(16).padLeft(8, '0');
+    final String hex2 = h2.toRadixString(16).padLeft(8, '0');
+    return 'v1_${bytes.length}_$hex1$hex2';
   }
 
   Future<void> _seedDefaultTilesIfEmpty(String catId, int ts) async {
@@ -1083,4 +1473,18 @@ class SyncEngine {
     await _stateController.close();
     await _sharingEventController.close();
   }
+}
+
+class _AvatarDownloadTask {
+  const _AvatarDownloadTask({
+    required this.catId,
+    required this.version,
+    required this.existingLocalPath,
+    required this.verifyOnlyIfMissing,
+  });
+
+  final String catId;
+  final String version;
+  final String? existingLocalPath;
+  final bool verifyOnlyIfMissing;
 }

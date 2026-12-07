@@ -389,7 +389,9 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                       key: const ValueKey<String>('account-sync-now'),
                       onPressed: syncState.status == SyncStatus.syncing
                           ? null
-                          : () => ref.read(syncEngineProvider).syncNow(),
+                          : () => ref
+                                .read(syncEngineProvider)
+                                .syncNow(forceFullPull: true),
                       icon: syncState.status == SyncStatus.syncing
                           ? const SizedBox.square(
                               dimension: 14,
@@ -430,7 +432,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                   ),
                 const SizedBox(height: 10),
                 Text(
-                  '已启用轻量实时同步：猫咪资料、记录与提醒规则在共同管理员之间自动共享；照片与首页磁贴布局保留在各自本机，不占用云端图片额度。',
+                  '已启用轻量实时同步：猫咪资料、猫咪头像、记录与提醒规则在多设备与共同管理员之间自动同步；记录照片、主页背景与首页磁贴布局保留在各自本机。',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: palette.textSecondary,
                   ),

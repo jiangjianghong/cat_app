@@ -261,7 +261,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.close).first);
     await settle(tester);
 
-    expect(find.text('还没有磁贴 · 从下面抽屉添加'), findsOneWidget);
+    expect(find.text('还没有磁贴 · 点击下方添加记录'), findsOneWidget);
     expect(container.read(tileEditModeProvider), isFalse);
   });
 
@@ -292,7 +292,7 @@ void main() {
     // 恢复靠的是「同一次 rebuild 里 _sync 从未变过的 stream 值重新填 _order」
     // 这条隐晦链路。一旦有人把 _sync 挪走或给空判断加 early return，这里就会
     // 退化成整页空态且不自愈。
-    expect(find.text('还没有磁贴 · 从下面抽屉添加'), findsNothing);
+    expect(find.text('还没有磁贴 · 点击下方添加记录'), findsNothing);
     expect(find.byType(TileCard), findsNWidgets(4));
     expect(
       tester.getCenter(find.text('体重')).dy,

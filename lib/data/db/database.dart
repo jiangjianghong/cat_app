@@ -135,6 +135,12 @@ class CatCloudMeta extends Table {
   /// 上次增量拉取成功的服务端 ISO-8601 时间戳（按猫独立，确保新加入的猫全量回补）。
   TextColumn get lastCursor => text().nullable()();
 
+  /// 已与云端对齐的猫咪头像版本号（用于按需增量下载与检测移除）。
+  TextColumn get syncedAvatarVersion => text().nullable()();
+
+  /// 已上传或下载对齐的本地头像相对路径（避免重复上传同一头像文件）。
+  TextColumn get syncedAvatarPath => text().nullable()();
+
   BoolColumn get syncedToCloud =>
       boolean().withDefault(const Constant(false))();
 
@@ -187,7 +193,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -222,6 +228,10 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(catCloudMeta);
         await m.createTable(cachedProfiles);
         await m.createTable(catMembersCache);
+      }
+      if (from < 3) {
+        await m.addColumn(catCloudMeta, catCloudMeta.syncedAvatarVersion);
+        await m.addColumn(catCloudMeta, catCloudMeta.syncedAvatarPath);
       }
     },
     beforeOpen: (OpeningDetails details) async {

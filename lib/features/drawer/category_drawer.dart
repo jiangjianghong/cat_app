@@ -15,6 +15,35 @@ import '../home/tile_edit_mode.dart';
 import '../home/drawer_motion.dart';
 import '../home/tile_motion.dart';
 
+/// 外部触发首页分类抽屉展开/收起的轻量控制器。
+class CategoryDrawerController {
+  VoidCallback? _onOpen;
+  VoidCallback? _onClose;
+  VoidCallback? _onToggle;
+
+  void _attach({
+    required VoidCallback onOpen,
+    required VoidCallback onClose,
+    required VoidCallback onToggle,
+  }) {
+    _onOpen = onOpen;
+    _onClose = onClose;
+    _onToggle = onToggle;
+  }
+
+  void _detach(VoidCallback onOpen) {
+    if (identical(_onOpen, onOpen)) {
+      _onOpen = null;
+      _onClose = null;
+      _onToggle = null;
+    }
+  }
+
+  void open() => _onOpen?.call();
+  void close() => _onClose?.call();
+  void toggle() => _onToggle?.call();
+}
+
 /// 首页底部的分类抽屉。
 ///
 /// 抽屉不是一条新路由，而是首页 Stack 中的悬浮层。它保留三档高度，
@@ -24,12 +53,19 @@ class CategoryDrawer extends ConsumerStatefulWidget {
     required this.catId,
     required this.onOpenRecord,
     this.onOpenHistory,
+    this.showCollapsedHandle = true,
+    this.controller,
     super.key,
   });
 
   final String catId;
   final ValueChanged<RecordType> onOpenRecord;
   final ValueChanged<RecordType>? onOpenHistory;
+
+  /// 为 `false` 时收起态完全隐藏不占用底部区域，由页面内自定义按钮经 [controller] 展开。
+  final bool showCollapsedHandle;
+
+  final CategoryDrawerController? controller;
 
   @override
   ConsumerState<CategoryDrawer> createState() => _CategoryDrawerState();
@@ -41,7 +77,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
   static const double _expandedHeaderHeight = 80;
 
   double _handleHeight = _minHandleHeight;
-  double _height = _minHandleHeight;
+  late double _height = widget.showCollapsedHandle ? _minHandleHeight : 0;
   double _availableHeight = 0;
   double? _snapTarget;
   bool _reduceMotion = false;
@@ -51,25 +87,33 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
   final Set<RecordType> _pending = <RecordType>{};
   PawToastHandle? _toast;
 
+  double get _collapsedHeight => widget.showCollapsedHandle ? _handleHeight : 0;
+
   @override
   void initState() {
     super.initState();
     _motion = ref.read(drawerMotionProvider);
     _flights = ref.read(tileFlightProvider);
-    _snap = AnimationController.unbounded(vsync: this, value: _handleHeight)
+    _snap = AnimationController.unbounded(vsync: this, value: _height)
       ..addListener(_onSnapTick);
+    widget.controller?._attach(
+      onOpen: _open,
+      onClose: _close,
+      onToggle: _toggle,
+    );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final double previousHandle = _handleHeight;
+    final double previousCollapsed = _collapsedHeight;
     final double scaledLabelHeight =
         MediaQuery.textScalerOf(context).scale(14) * 1.5;
     _handleHeight = math.max(_minHandleHeight, 24 + scaledLabelHeight);
-    if (_height <= previousHandle + 1 || _height < _handleHeight) {
-      _height = _handleHeight;
+    final double nextCollapsed = _collapsedHeight;
+    if (_height <= previousCollapsed + 1 || _height < nextCollapsed) {
+      _height = nextCollapsed;
     }
     if ((_reduceMotion || !TickerMode.valuesOf(context).enabled) &&
         _snap.isAnimating) {
@@ -84,9 +128,29 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
   @override
   void didUpdateWidget(covariant CategoryDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller?._detach(_open);
+      widget.controller?._attach(
+        onOpen: _open,
+        onClose: _close,
+        onToggle: _toggle,
+      );
+    }
+    if (oldWidget.showCollapsedHandle != widget.showCollapsedHandle) {
+      final double oldCollapsed = oldWidget.showCollapsedHandle
+          ? _handleHeight
+          : 0;
+      if (_height <= oldCollapsed + 1) {
+        _snap.stop();
+        _height = _collapsedHeight;
+        scheduleMicrotask(() {
+          if (mounted) _publishProgress();
+        });
+      }
+    }
     if (oldWidget.catId == widget.catId) return;
     _snap.stop();
-    _height = _handleHeight;
+    _height = _collapsedHeight;
     _pending.clear();
     _toast?.close();
     scheduleMicrotask(() {
@@ -97,6 +161,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
 
   @override
   void dispose() {
+    widget.controller?._detach(_open);
     _toast?.close();
     final catId = widget.catId;
     scheduleMicrotask(() {
@@ -114,16 +179,17 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
       : math.min(_availableHeight, _availableHeight * 0.52);
 
   void _setHeight(double value) {
+    final double min = _collapsedHeight;
     final double max = _availableHeight <= 0
-        ? math.max(_handleHeight, value)
-        : math.max(_handleHeight, _availableHeight);
-    setState(() => _height = value.clamp(_handleHeight, max));
+        ? math.max(min, value)
+        : math.max(min, _availableHeight);
+    setState(() => _height = value.clamp(min, max));
     _publishProgress();
   }
 
   void _publishProgress() {
-    final distance = math.max(1, _halfHeight - _handleHeight);
-    _motion.update(this, (_height - _handleHeight) / distance);
+    final double distance = math.max(1, _halfHeight - _collapsedHeight);
+    _motion.update(this, (_height - _collapsedHeight) / distance);
   }
 
   Future<void> _toggleType(RecordType type, bool active) async {
@@ -159,7 +225,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
       if (active) {
         await _flights.flyToDrawer(context: context, key: key, source: source);
       } else if (ticket != null) {
-        _animateTo(_handleHeight);
+        _animateTo(_collapsedHeight);
         await _flights.flyToTile(
           context: context,
           ticket: ticket,
@@ -178,15 +244,23 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
     }
   }
 
+  void _open() {
+    if (!mounted) return;
+    _animateTo(_halfHeight);
+  }
+
+  void _close() {
+    if (!mounted) return;
+    _animateTo(_collapsedHeight);
+  }
+
   void _toggle() {
-    _animateTo(_height <= _handleHeight + 1 ? _halfHeight : _handleHeight);
+    _animateTo(_height <= _collapsedHeight + 1 ? _halfHeight : _collapsedHeight);
   }
 
   void _animateTo(double target, {double velocity = 0}) {
-    final double clamped = target.clamp(
-      _handleHeight,
-      math.max(_handleHeight, _availableHeight),
-    );
+    final double min = _collapsedHeight;
+    final double clamped = target.clamp(min, math.max(min, _availableHeight));
     _snapTarget = clamped;
     _snap.stop();
     if (_reduceMotion) {
@@ -198,7 +272,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
       _setHeight(clamped);
       return;
     }
-    final double refDistance = math.max(1, _halfHeight - _handleHeight);
+    final double refDistance = math.max(1, _halfHeight - min);
     final double ratio = (distance / refDistance).clamp(0.0, 1.4);
     final bool isFling = velocity.abs() >= 400;
     final Duration duration = isFling
@@ -220,7 +294,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
   void _onDragEnd(DragEndDetails details) {
     final double velocity = -(details.primaryVelocity ?? 0);
     final List<double> snaps = <double>[
-      _handleHeight,
+      _collapsedHeight,
       _halfHeight,
       _availableHeight,
     ];
@@ -251,7 +325,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
     ref.listen<bool>(tileEditModeProvider, (_, next) {
       if (!next) return;
       _snap.stop();
-      _height = _handleHeight;
+      _height = _collapsedHeight;
       _motion.update(this, 0);
     });
 
@@ -282,7 +356,16 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
               });
             }
 
-            final bool expanded = _height > _handleHeight + 1;
+            final bool expanded = _height > _collapsedHeight + 1;
+            final double panelHeight = _height.clamp(
+              _collapsedHeight,
+              math.max(_collapsedHeight, constraints.maxHeight),
+            );
+            final bool showPanel =
+                widget.showCollapsedHandle || panelHeight > 0.5;
+            if (!showPanel) {
+              return const SizedBox.shrink();
+            }
             final TextStyle? headerStyle = Theme.of(
               context,
             ).textTheme.titleMedium;
@@ -303,7 +386,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
                 if (expanded)
                   GestureDetector(
                     key: const ValueKey<String>('category-drawer-backdrop'),
-                    onTap: () => _animateTo(_handleHeight),
+                    onTap: () => _animateTo(_collapsedHeight),
                     behavior: HitTestBehavior.opaque,
                     child: const SizedBox.expand(),
                   ),
@@ -311,10 +394,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
                   alignment: Alignment.bottomCenter,
                   child: SizedBox(
                     key: const ValueKey<String>('category-drawer-panel'),
-                    height: _height.clamp(
-                      _handleHeight,
-                      math.max(_handleHeight, constraints.maxHeight),
-                    ),
+                    height: panelHeight,
                     width: constraints.maxWidth,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -326,25 +406,27 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
                         borderRadius: AppShapes.sheet,
                         clipBehavior: Clip.antiAlias,
                         // The expanded toolbar needs 76 px. During the first
-                        // spring frames retain the compact handle to fit.
-                        child: _height >= expandedHeaderHeight
+                        // spring frames retain a compact preview to avoid overflow.
+                        child: panelHeight >= expandedHeaderHeight
                             ? _ExpandedDrawer(
                                 catId: widget.catId,
                                 onOpenRecord: widget.onOpenRecord,
                                 onOpenHistory: widget.onOpenHistory,
                                 palette: palette,
-                                onCollapse: () => _animateTo(_handleHeight),
+                                onCollapse: () => _animateTo(_collapsedHeight),
                                 pending: _pending,
                                 onToggle: _toggleType,
                                 onExpand: () => _animateTo(_availableHeight),
                                 onDragUpdate: _onDragUpdate,
                                 onDragEnd: _onDragEnd,
                               )
-                            : TileMotionAnchor(
+                            : widget.showCollapsedHandle
+                            ? TileMotionAnchor(
                                 catId: widget.catId,
                                 role: TileMotionRole.drawerHandle,
                                 child: _CollapsedHandle(onTap: _toggle),
-                              ),
+                              )
+                            : const SizedBox.shrink(),
                       ),
                     ),
                   ),

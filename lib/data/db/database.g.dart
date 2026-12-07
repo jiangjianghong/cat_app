@@ -3027,6 +3027,28 @@ class $CatCloudMetaTable extends CatCloudMeta
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _syncedAvatarVersionMeta =
+      const VerificationMeta('syncedAvatarVersion');
+  @override
+  late final GeneratedColumn<String> syncedAvatarVersion =
+      GeneratedColumn<String>(
+        'synced_avatar_version',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _syncedAvatarPathMeta = const VerificationMeta(
+    'syncedAvatarPath',
+  );
+  @override
+  late final GeneratedColumn<String> syncedAvatarPath = GeneratedColumn<String>(
+    'synced_avatar_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _syncedToCloudMeta = const VerificationMeta(
     'syncedToCloud',
   );
@@ -3049,6 +3071,8 @@ class $CatCloudMetaTable extends CatCloudMeta
     ownerId,
     myRole,
     lastCursor,
+    syncedAvatarVersion,
+    syncedAvatarPath,
     syncedToCloud,
   ];
   @override
@@ -3095,6 +3119,24 @@ class $CatCloudMetaTable extends CatCloudMeta
         lastCursor.isAcceptableOrUnknown(data['last_cursor']!, _lastCursorMeta),
       );
     }
+    if (data.containsKey('synced_avatar_version')) {
+      context.handle(
+        _syncedAvatarVersionMeta,
+        syncedAvatarVersion.isAcceptableOrUnknown(
+          data['synced_avatar_version']!,
+          _syncedAvatarVersionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('synced_avatar_path')) {
+      context.handle(
+        _syncedAvatarPathMeta,
+        syncedAvatarPath.isAcceptableOrUnknown(
+          data['synced_avatar_path']!,
+          _syncedAvatarPathMeta,
+        ),
+      );
+    }
     if (data.containsKey('synced_to_cloud')) {
       context.handle(
         _syncedToCloudMeta,
@@ -3133,6 +3175,14 @@ class $CatCloudMetaTable extends CatCloudMeta
         DriftSqlType.string,
         data['${effectivePrefix}last_cursor'],
       ),
+      syncedAvatarVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}synced_avatar_version'],
+      ),
+      syncedAvatarPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}synced_avatar_path'],
+      ),
       syncedToCloud: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}synced_to_cloud'],
@@ -3157,6 +3207,12 @@ class CatCloudMetaData extends DataClass
 
   /// 上次增量拉取成功的服务端 ISO-8601 时间戳（按猫独立，确保新加入的猫全量回补）。
   final String? lastCursor;
+
+  /// 已与云端对齐的猫咪头像版本号（用于按需增量下载与检测移除）。
+  final String? syncedAvatarVersion;
+
+  /// 已上传或下载对齐的本地头像相对路径（避免重复上传同一头像文件）。
+  final String? syncedAvatarPath;
   final bool syncedToCloud;
   const CatCloudMetaData({
     required this.catId,
@@ -3164,6 +3220,8 @@ class CatCloudMetaData extends DataClass
     this.ownerId,
     this.myRole,
     this.lastCursor,
+    this.syncedAvatarVersion,
+    this.syncedAvatarPath,
     required this.syncedToCloud,
   });
   @override
@@ -3181,6 +3239,12 @@ class CatCloudMetaData extends DataClass
     }
     if (!nullToAbsent || lastCursor != null) {
       map['last_cursor'] = Variable<String>(lastCursor);
+    }
+    if (!nullToAbsent || syncedAvatarVersion != null) {
+      map['synced_avatar_version'] = Variable<String>(syncedAvatarVersion);
+    }
+    if (!nullToAbsent || syncedAvatarPath != null) {
+      map['synced_avatar_path'] = Variable<String>(syncedAvatarPath);
     }
     map['synced_to_cloud'] = Variable<bool>(syncedToCloud);
     return map;
@@ -3201,6 +3265,12 @@ class CatCloudMetaData extends DataClass
       lastCursor: lastCursor == null && nullToAbsent
           ? const Value.absent()
           : Value(lastCursor),
+      syncedAvatarVersion: syncedAvatarVersion == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncedAvatarVersion),
+      syncedAvatarPath: syncedAvatarPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncedAvatarPath),
       syncedToCloud: Value(syncedToCloud),
     );
   }
@@ -3216,6 +3286,10 @@ class CatCloudMetaData extends DataClass
       ownerId: serializer.fromJson<String?>(json['ownerId']),
       myRole: serializer.fromJson<String?>(json['myRole']),
       lastCursor: serializer.fromJson<String?>(json['lastCursor']),
+      syncedAvatarVersion: serializer.fromJson<String?>(
+        json['syncedAvatarVersion'],
+      ),
+      syncedAvatarPath: serializer.fromJson<String?>(json['syncedAvatarPath']),
       syncedToCloud: serializer.fromJson<bool>(json['syncedToCloud']),
     );
   }
@@ -3228,6 +3302,8 @@ class CatCloudMetaData extends DataClass
       'ownerId': serializer.toJson<String?>(ownerId),
       'myRole': serializer.toJson<String?>(myRole),
       'lastCursor': serializer.toJson<String?>(lastCursor),
+      'syncedAvatarVersion': serializer.toJson<String?>(syncedAvatarVersion),
+      'syncedAvatarPath': serializer.toJson<String?>(syncedAvatarPath),
       'syncedToCloud': serializer.toJson<bool>(syncedToCloud),
     };
   }
@@ -3238,6 +3314,8 @@ class CatCloudMetaData extends DataClass
     Value<String?> ownerId = const Value.absent(),
     Value<String?> myRole = const Value.absent(),
     Value<String?> lastCursor = const Value.absent(),
+    Value<String?> syncedAvatarVersion = const Value.absent(),
+    Value<String?> syncedAvatarPath = const Value.absent(),
     bool? syncedToCloud,
   }) => CatCloudMetaData(
     catId: catId ?? this.catId,
@@ -3245,6 +3323,12 @@ class CatCloudMetaData extends DataClass
     ownerId: ownerId.present ? ownerId.value : this.ownerId,
     myRole: myRole.present ? myRole.value : this.myRole,
     lastCursor: lastCursor.present ? lastCursor.value : this.lastCursor,
+    syncedAvatarVersion: syncedAvatarVersion.present
+        ? syncedAvatarVersion.value
+        : this.syncedAvatarVersion,
+    syncedAvatarPath: syncedAvatarPath.present
+        ? syncedAvatarPath.value
+        : this.syncedAvatarPath,
     syncedToCloud: syncedToCloud ?? this.syncedToCloud,
   );
   CatCloudMetaData copyWithCompanion(CatCloudMetaCompanion data) {
@@ -3256,6 +3340,12 @@ class CatCloudMetaData extends DataClass
       lastCursor: data.lastCursor.present
           ? data.lastCursor.value
           : this.lastCursor,
+      syncedAvatarVersion: data.syncedAvatarVersion.present
+          ? data.syncedAvatarVersion.value
+          : this.syncedAvatarVersion,
+      syncedAvatarPath: data.syncedAvatarPath.present
+          ? data.syncedAvatarPath.value
+          : this.syncedAvatarPath,
       syncedToCloud: data.syncedToCloud.present
           ? data.syncedToCloud.value
           : this.syncedToCloud,
@@ -3270,14 +3360,24 @@ class CatCloudMetaData extends DataClass
           ..write('ownerId: $ownerId, ')
           ..write('myRole: $myRole, ')
           ..write('lastCursor: $lastCursor, ')
+          ..write('syncedAvatarVersion: $syncedAvatarVersion, ')
+          ..write('syncedAvatarPath: $syncedAvatarPath, ')
           ..write('syncedToCloud: $syncedToCloud')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(catId, shareCode, ownerId, myRole, lastCursor, syncedToCloud);
+  int get hashCode => Object.hash(
+    catId,
+    shareCode,
+    ownerId,
+    myRole,
+    lastCursor,
+    syncedAvatarVersion,
+    syncedAvatarPath,
+    syncedToCloud,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3287,6 +3387,8 @@ class CatCloudMetaData extends DataClass
           other.ownerId == this.ownerId &&
           other.myRole == this.myRole &&
           other.lastCursor == this.lastCursor &&
+          other.syncedAvatarVersion == this.syncedAvatarVersion &&
+          other.syncedAvatarPath == this.syncedAvatarPath &&
           other.syncedToCloud == this.syncedToCloud);
 }
 
@@ -3296,6 +3398,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
   final Value<String?> ownerId;
   final Value<String?> myRole;
   final Value<String?> lastCursor;
+  final Value<String?> syncedAvatarVersion;
+  final Value<String?> syncedAvatarPath;
   final Value<bool> syncedToCloud;
   final Value<int> rowid;
   const CatCloudMetaCompanion({
@@ -3304,6 +3408,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
     this.ownerId = const Value.absent(),
     this.myRole = const Value.absent(),
     this.lastCursor = const Value.absent(),
+    this.syncedAvatarVersion = const Value.absent(),
+    this.syncedAvatarPath = const Value.absent(),
     this.syncedToCloud = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -3313,6 +3419,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
     this.ownerId = const Value.absent(),
     this.myRole = const Value.absent(),
     this.lastCursor = const Value.absent(),
+    this.syncedAvatarVersion = const Value.absent(),
+    this.syncedAvatarPath = const Value.absent(),
     this.syncedToCloud = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : catId = Value(catId);
@@ -3322,6 +3430,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
     Expression<String>? ownerId,
     Expression<String>? myRole,
     Expression<String>? lastCursor,
+    Expression<String>? syncedAvatarVersion,
+    Expression<String>? syncedAvatarPath,
     Expression<bool>? syncedToCloud,
     Expression<int>? rowid,
   }) {
@@ -3331,6 +3441,9 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
       if (ownerId != null) 'owner_id': ownerId,
       if (myRole != null) 'my_role': myRole,
       if (lastCursor != null) 'last_cursor': lastCursor,
+      if (syncedAvatarVersion != null)
+        'synced_avatar_version': syncedAvatarVersion,
+      if (syncedAvatarPath != null) 'synced_avatar_path': syncedAvatarPath,
       if (syncedToCloud != null) 'synced_to_cloud': syncedToCloud,
       if (rowid != null) 'rowid': rowid,
     });
@@ -3342,6 +3455,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
     Value<String?>? ownerId,
     Value<String?>? myRole,
     Value<String?>? lastCursor,
+    Value<String?>? syncedAvatarVersion,
+    Value<String?>? syncedAvatarPath,
     Value<bool>? syncedToCloud,
     Value<int>? rowid,
   }) {
@@ -3351,6 +3466,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
       ownerId: ownerId ?? this.ownerId,
       myRole: myRole ?? this.myRole,
       lastCursor: lastCursor ?? this.lastCursor,
+      syncedAvatarVersion: syncedAvatarVersion ?? this.syncedAvatarVersion,
+      syncedAvatarPath: syncedAvatarPath ?? this.syncedAvatarPath,
       syncedToCloud: syncedToCloud ?? this.syncedToCloud,
       rowid: rowid ?? this.rowid,
     );
@@ -3374,6 +3491,14 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
     if (lastCursor.present) {
       map['last_cursor'] = Variable<String>(lastCursor.value);
     }
+    if (syncedAvatarVersion.present) {
+      map['synced_avatar_version'] = Variable<String>(
+        syncedAvatarVersion.value,
+      );
+    }
+    if (syncedAvatarPath.present) {
+      map['synced_avatar_path'] = Variable<String>(syncedAvatarPath.value);
+    }
     if (syncedToCloud.present) {
       map['synced_to_cloud'] = Variable<bool>(syncedToCloud.value);
     }
@@ -3391,6 +3516,8 @@ class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
           ..write('ownerId: $ownerId, ')
           ..write('myRole: $myRole, ')
           ..write('lastCursor: $lastCursor, ')
+          ..write('syncedAvatarVersion: $syncedAvatarVersion, ')
+          ..write('syncedAvatarPath: $syncedAvatarPath, ')
           ..write('syncedToCloud: $syncedToCloud, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -6186,6 +6313,8 @@ typedef $$CatCloudMetaTableCreateCompanionBuilder =
       Value<String?> ownerId,
       Value<String?> myRole,
       Value<String?> lastCursor,
+      Value<String?> syncedAvatarVersion,
+      Value<String?> syncedAvatarPath,
       Value<bool> syncedToCloud,
       Value<int> rowid,
     });
@@ -6196,6 +6325,8 @@ typedef $$CatCloudMetaTableUpdateCompanionBuilder =
       Value<String?> ownerId,
       Value<String?> myRole,
       Value<String?> lastCursor,
+      Value<String?> syncedAvatarVersion,
+      Value<String?> syncedAvatarPath,
       Value<bool> syncedToCloud,
       Value<int> rowid,
     });
@@ -6231,6 +6362,16 @@ class $$CatCloudMetaTableFilterComposer
 
   ColumnFilters<String> get lastCursor => $composableBuilder(
     column: $table.lastCursor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncedAvatarVersion => $composableBuilder(
+    column: $table.syncedAvatarVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncedAvatarPath => $composableBuilder(
+    column: $table.syncedAvatarPath,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6274,6 +6415,16 @@ class $$CatCloudMetaTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get syncedAvatarVersion => $composableBuilder(
+    column: $table.syncedAvatarVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncedAvatarPath => $composableBuilder(
+    column: $table.syncedAvatarPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get syncedToCloud => $composableBuilder(
     column: $table.syncedToCloud,
     builder: (column) => ColumnOrderings(column),
@@ -6303,6 +6454,16 @@ class $$CatCloudMetaTableAnnotationComposer
 
   GeneratedColumn<String> get lastCursor => $composableBuilder(
     column: $table.lastCursor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get syncedAvatarVersion => $composableBuilder(
+    column: $table.syncedAvatarVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get syncedAvatarPath => $composableBuilder(
+    column: $table.syncedAvatarPath,
     builder: (column) => column,
   );
 
@@ -6348,6 +6509,8 @@ class $$CatCloudMetaTableTableManager
                 Value<String?> ownerId = const Value.absent(),
                 Value<String?> myRole = const Value.absent(),
                 Value<String?> lastCursor = const Value.absent(),
+                Value<String?> syncedAvatarVersion = const Value.absent(),
+                Value<String?> syncedAvatarPath = const Value.absent(),
                 Value<bool> syncedToCloud = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CatCloudMetaCompanion(
@@ -6356,6 +6519,8 @@ class $$CatCloudMetaTableTableManager
                 ownerId: ownerId,
                 myRole: myRole,
                 lastCursor: lastCursor,
+                syncedAvatarVersion: syncedAvatarVersion,
+                syncedAvatarPath: syncedAvatarPath,
                 syncedToCloud: syncedToCloud,
                 rowid: rowid,
               ),
@@ -6366,6 +6531,8 @@ class $$CatCloudMetaTableTableManager
                 Value<String?> ownerId = const Value.absent(),
                 Value<String?> myRole = const Value.absent(),
                 Value<String?> lastCursor = const Value.absent(),
+                Value<String?> syncedAvatarVersion = const Value.absent(),
+                Value<String?> syncedAvatarPath = const Value.absent(),
                 Value<bool> syncedToCloud = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CatCloudMetaCompanion.insert(
@@ -6374,6 +6541,8 @@ class $$CatCloudMetaTableTableManager
                 ownerId: ownerId,
                 myRole: myRole,
                 lastCursor: lastCursor,
+                syncedAvatarVersion: syncedAvatarVersion,
+                syncedAvatarPath: syncedAvatarPath,
                 syncedToCloud: syncedToCloud,
                 rowid: rowid,
               ),

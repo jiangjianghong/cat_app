@@ -1,12 +1,18 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cat_app/core/theme/app_theme.dart';
+import 'package:cat_app/data/photo/photo_store.dart';
+import 'package:cat_app/data/providers.dart';
 import 'package:cat_app/features/settings/app_settings.dart';
 import 'package:cat_app/features/settings/settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image/image.dart' as img;
+
+import '../data/photo_store_test.dart' show MemoryPhotoStore;
 
 class _Repository implements AppSettingsRepository {
   AppSettings saved = const AppSettings();
@@ -159,8 +165,15 @@ void main() {
     final repository = _Repository()
       ..saved = const AppSettings(notificationHour: 7, notificationMinute: 45);
     await mount(tester, repository: repository);
-    await tester.ensureVisible(toggle('settings-system-notifications'));
-    await tester.tap(toggle('settings-system-notifications'));
+    final notifications = toggle('settings-system-notifications');
+    await tester.scrollUntilVisible(
+      notifications,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(notifications);
+    await flush(tester);
+    await tester.tap(notifications);
     await flush(tester);
     expect(repository.saved.systemNotificationsEnabled, isFalse);
     final time = find.byKey(const ValueKey('settings-notification-time'));
@@ -343,4 +356,78 @@ void main() {
     await flush(tester);
     expect(find.text('首页目的地'), findsOneWidget);
   });
+
+  testWidgets('设置页可选择自定义主页背景并恢复默认，仅保存在本机', (tester) async {
+    final _Repository repository = _Repository();
+    final _BgPickerPhotoStore photos = _BgPickerPhotoStore();
+    final img.Image sample = img.Image(width: 16, height: 16);
+    img.fill(sample, color: img.ColorRgb8(230, 200, 175));
+    photos.selected = PendingPhoto(
+      sourceName: 'home_bg.jpg',
+      bytes: Uint8List.fromList(img.encodeJpg(sample)),
+    );
+
+    final ProviderContainer container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        appSettingsRepositoryProvider.overrideWithValue(repository),
+        photoStoreProvider.overrideWithValue(photos),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: buildAppTheme(
+            brightness: Brightness.light,
+            accent: Colors.orange,
+          ),
+          home: const SettingsPage(),
+        ),
+      ),
+    );
+    await flush(tester);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      container.dispose();
+    });
+
+    await tester.scrollUntilVisible(
+      toggle('settings-pick-home-bg'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await flush(tester);
+    expect(find.text('仅保存在本机，不会同步到其他设备'), findsOneWidget);
+    await tester.tap(toggle('settings-pick-home-bg'));
+    await flush(tester);
+
+    expect(repository.saved.homeBackgroundPath, isNotNull);
+    final String savedPath = repository.saved.homeBackgroundPath!;
+    expect(await photos.readBytes(savedPath), isNotNull);
+    expect(toggle('settings-clear-home-bg'), findsOneWidget);
+    expect(toggle('settings-home-bg-dim'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      toggle('settings-clear-home-bg'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await flush(tester);
+    await tester.tap(toggle('settings-clear-home-bg'));
+    await flush(tester);
+
+    expect(repository.saved.homeBackgroundPath, isNull);
+    expect(await photos.readBytes(savedPath), isNull);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _BgPickerPhotoStore extends MemoryPhotoStore {
+  PendingPhoto? selected;
+
+  @override
+  Future<List<PendingPhoto>> pickGallery({required int maxCount}) async =>
+      selected == null ? const <PendingPhoto>[] : <PendingPhoto>[selected!];
 }

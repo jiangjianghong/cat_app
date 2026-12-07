@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../../data/providers.dart';
 import '../../data/services/record_form_controller.dart';
 import '../../data/services/record_submission_service.dart';
 import '../cat/widgets/stored_photo.dart';
+import '../home/drawer_motion.dart';
 import '../home/tile_presentation.dart';
 import '../reminders/reminder_rule_editor.dart';
 import '../settings/app_settings.dart';
@@ -50,6 +52,7 @@ Future<void> showRecordSheet(
   Rect? sourceRect,
   CatRecord? editingRecord,
   double? lastNumericValue,
+  bool focusHomeBackdrop = false,
 }) async {
   final DateTime initialNow = DateTime.now();
   final ModalRoute<dynamic>? originRoute = ModalRoute.of(context);
@@ -59,6 +62,10 @@ Future<void> showRecordSheet(
   final OverlayState overlay = navigator.overlay!;
   final RenderBox overlayBox = overlay.context.findRenderObject()! as RenderBox;
   final Offset origin = overlayBox.localToGlobal(Offset.zero);
+  final ProviderContainer container = ProviderScope.containerOf(
+    context,
+    listen: false,
+  );
   final _RecordSheetRoute route = _RecordSheetRoute(
     catId: catId,
     type: type,
@@ -69,10 +76,8 @@ Future<void> showRecordSheet(
     reducedMotion: MediaQuery.disableAnimationsOf(context),
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     themes: InheritedTheme.capture(from: context, to: navigator.context),
-    presentation: ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(tilePresentationProvider),
+    presentation: container.read(tilePresentationProvider),
+    drawerMotion: focusHomeBackdrop ? container.read(drawerMotionProvider) : null,
   );
   bool sourceActive() =>
       context.mounted &&
@@ -1194,6 +1199,7 @@ class _RecordSheetRoute extends PopupRoute<void> {
     required this.barrierLabel,
     required this.themes,
     required this.presentation,
+    required this.drawerMotion,
   });
 
   final String catId;
@@ -1204,6 +1210,7 @@ class _RecordSheetRoute extends PopupRoute<void> {
   final double? lastNumericValue;
   final CapturedThemes themes;
   final TilePresentationController presentation;
+  final DrawerMotionController? drawerMotion;
   TilePresentationLease? _presentationLease;
   bool reducedMotion;
   bool saved = false;
@@ -1213,6 +1220,18 @@ class _RecordSheetRoute extends PopupRoute<void> {
   double _dragDistance = 0;
 
   bool get linearDrag => _linearDrag;
+
+  double computeProgress(Animation<double> animation, {required bool disableAnimations}) {
+    final double raw = animation.value.clamp(0.0, 1.0);
+    if (disableAnimations) {
+      return animation.status == AnimationStatus.dismissed ? 0 : 1;
+    }
+    if (_linearDrag) return raw;
+    if (animation.status == AnimationStatus.reverse) {
+      return 1 - AppCurves.sheet.transform(1 - raw);
+    }
+    return AppCurves.sheet.transform(raw);
+  }
 
   void setSubmitting(bool value) {
     if (_disposed || !isActive || _submitting == value) return;
@@ -1251,6 +1270,10 @@ class _RecordSheetRoute extends PopupRoute<void> {
   @override
   void dispose() {
     _disposed = true;
+    final DrawerMotionController? motion = drawerMotion;
+    if (motion != null) {
+      scheduleMicrotask(() => motion.release(this));
+    }
     if (!saved) scheduleMicrotask(cancelPresentation);
     super.dispose();
   }
@@ -1262,7 +1285,7 @@ class _RecordSheetRoute extends PopupRoute<void> {
   final String barrierLabel;
 
   @override
-  Color get barrierColor => const Color(0x664A4238);
+  Color get barrierColor => const Color(0x3D4A4238);
 
   void syncMotionMode() {
     controller?.duration = transitionDuration;
@@ -1351,14 +1374,59 @@ class _RecordRouteMotion extends StatefulWidget {
 }
 
 class _RecordRouteMotionState extends State<_RecordRouteMotion> {
+  Animation<double>? _observedAnimation;
+  bool _disableAnimations = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _attachAnimation();
+  }
+
+  void _attachAnimation() {
+    final Animation<double>? next = widget.route.animation;
+    if (identical(_observedAnimation, next)) return;
+    _observedAnimation?.removeListener(_syncHomeFocus);
+    _observedAnimation = next;
+    _observedAnimation?.addListener(_syncHomeFocus);
+  }
+
+  void _syncHomeFocus() {
+    final DrawerMotionController? motion = widget.route.drawerMotion;
+    final Animation<double>? anim = _observedAnimation;
+    if (motion == null || anim == null) return;
+    motion.updateModal(
+      widget.route,
+      widget.route.computeProgress(
+        anim,
+        disableAnimations: _disableAnimations,
+      ),
+    );
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _attachAnimation();
     final bool reduced = MediaQuery.disableAnimationsOf(context);
+    _disableAnimations = reduced;
     widget.route.reducedMotion = reduced;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.route.syncMotionMode();
+      if (!mounted) return;
+      widget.route.syncMotionMode();
+      _syncHomeFocus();
     });
+  }
+
+  @override
+  void dispose() {
+    _observedAnimation?.removeListener(_syncHomeFocus);
+    final DrawerMotionController? motion = widget.route.drawerMotion;
+    final _RecordSheetRoute route = widget.route;
+    if (motion != null) {
+      scheduleMicrotask(() => motion.release(route));
+    }
+    super.dispose();
   }
 
   @override
@@ -1369,18 +1437,16 @@ class _RecordRouteMotionState extends State<_RecordRouteMotion> {
       animation: animation,
       child: widget.child,
       builder: (BuildContext context, Widget? child) {
-        final double raw = animation.value.clamp(0.0, 1.0);
-        final double progress;
-        if (media.disableAnimations) {
-          progress = 1;
-        } else if (widget.route.linearDrag) {
-          progress = raw;
-        } else if (animation.status == AnimationStatus.reverse) {
-          progress = 1 - AppCurves.sheet.transform(1 - raw);
-        } else {
-          progress = AppCurves.sheet.transform(raw);
-        }
-        return RecordSheetMorph(
+        final double progress = widget.route.computeProgress(
+          animation,
+          disableAnimations: media.disableAnimations,
+        );
+        final DrawerMotionController? motion = widget.route.drawerMotion;
+        // 首页直接点磁贴时，DrawerHomeTransform 已同步负责整页微缩+高斯模糊；
+        // 从非首页或已展开的分类抽屉上方打开时，由弹窗自身的 BackdropFilter 提供模糊聚焦。
+        final bool applyLocalBlur =
+            progress > 0 && (motion == null || motion.drawerProgress > 0);
+        final Widget sheet = RecordSheetMorph(
           progress: progress,
           color: Theme.of(context).colorScheme.surface,
           safeInsets: media.padding.copyWith(
@@ -1388,6 +1454,30 @@ class _RecordRouteMotionState extends State<_RecordRouteMotion> {
           ),
           sourceRect: widget.route.sourceRect,
           child: child!,
+        );
+        // 保持固定 2 槽位的 Stack 结构，避免 progress 从 0 变正时切换子树类型导致
+        // RecordSheetMorph / RecordSheet 的 RenderObject 与 State 被销毁重建。
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            applyLocalBlur
+                ? Positioned.fill(
+                    child: IgnorePointer(
+                      child: BackdropFilter(
+                        key: const ValueKey<String>(
+                          'record-sheet-backdrop-blur',
+                        ),
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: 4 * progress,
+                          sigmaY: 4 * progress,
+                        ),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+            sheet,
+          ],
         );
       },
     );

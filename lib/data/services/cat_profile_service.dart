@@ -130,10 +130,13 @@ class CatProfileService {
     return deleted;
   }
 
-  Future<void> cleanOrphans() async {
+  Future<void> cleanOrphans({
+    Set<String> extraReferencedPaths = const <String>{},
+  }) async {
     final Set<String> referenced = <String>{
       ...await _cats.referencedAvatarPaths(),
       ...await _records.referencedPhotoPaths(),
+      ...extraReferencedPaths,
     };
     await _photos.cleanOrphans(referenced);
   }

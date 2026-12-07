@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:cat_app/core/utils/haptics.dart';
 import 'package:cat_app/core/widgets/wheel_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -207,5 +208,69 @@ void main() {
 
     expect(selected, isNot(0), reason: '滚筒确实滚动了一格');
     expect(haptics.clicks, greaterThan(0), reason: '每滚过一格要有触觉反馈');
+  });
+
+  testWidgets('Windows 鼠标滚轮单次滚动只步进一个数字，不跳过中间数字', (
+    WidgetTester tester,
+  ) async {
+    int selected = 2;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: StatefulBuilder(
+                builder: (BuildContext context, StateSetter setState) =>
+                    WheelPicker(
+                      values: List<String>.generate(10, (int i) => '$i'),
+                      value: selected,
+                      label: '日期',
+                      onChanged: (int index) =>
+                          setState(() => selected = index),
+                    ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final Offset center = tester.getCenter(find.byType(WheelPicker));
+
+    // Windows 鼠标滚轮每格默认派发 100px 纵向偏移（远大于 42px 单格高度）。
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: center,
+        kind: PointerDeviceKind.mouse,
+        scrollDelta: const Offset(0, 100),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(selected, 3, reason: '向下滚一格应从 2 到 3，不能跳过 3 直接到 4');
+
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: center,
+        kind: PointerDeviceKind.mouse,
+        scrollDelta: const Offset(0, -100),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(selected, 2, reason: '向上滚一格应准确回到 2');
+
+    // 连续快速向下滚三格应准确推进 3 格（2 -> 5）。
+    for (int i = 0; i < 3; i++) {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: center,
+          kind: PointerDeviceKind.mouse,
+          scrollDelta: const Offset(0, 100),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+    expect(selected, 5);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -58,7 +59,18 @@ abstract interface class CloudGateway {
     required int createdAt,
     required int updatedAt,
     required int? deletedAt,
+    String? avatarVersion,
+    bool updateAvatar = false,
   });
+
+  Future<void> uploadCatAvatar({
+    required String catId,
+    required Uint8List bytes,
+  });
+
+  Future<Uint8List?> downloadCatAvatar(String catId, {String? cacheNonce});
+
+  Future<void> deleteCatAvatar(String catId);
 
   Future<RemoteRecordRow> upsertRecord({
     required String id,
@@ -201,7 +213,24 @@ class OfflineNoopCloudGateway implements CloudGateway {
     required int createdAt,
     required int updatedAt,
     required int? deletedAt,
+    String? avatarVersion,
+    bool updateAvatar = false,
   }) async => _unavailable();
+
+  @override
+  Future<void> uploadCatAvatar({
+    required String catId,
+    required Uint8List bytes,
+  }) async => _unavailable();
+
+  @override
+  Future<Uint8List?> downloadCatAvatar(
+    String catId, {
+    String? cacheNonce,
+  }) async => _unavailable();
+
+  @override
+  Future<void> deleteCatAvatar(String catId) async => _unavailable();
 
   @override
   Future<RemoteRecordRow> upsertRecord({
@@ -486,6 +515,8 @@ class SupabaseCloudGateway implements CloudGateway {
     required int createdAt,
     required int updatedAt,
     required int? deletedAt,
+    String? avatarVersion,
+    bool updateAvatar = false,
   }) async {
     try {
       final dynamic raw = await _client.rpc<dynamic>(
@@ -502,6 +533,8 @@ class SupabaseCloudGateway implements CloudGateway {
           'p_created_at': createdAt,
           'p_updated_at': updatedAt,
           'p_deleted_at': deletedAt,
+          'p_avatar_version': avatarVersion,
+          'p_update_avatar': updateAvatar,
         },
       );
       final Map<String, dynamic> map = Map<String, dynamic>.from(raw as Map);
@@ -513,6 +546,77 @@ class SupabaseCloudGateway implements CloudGateway {
         mapCloudErrorMessage(error),
         permanent: isPermanentSyncError(error),
       );
+    }
+  }
+
+  static const String _catAvatarBucket = 'cat-avatars';
+
+  static String _catAvatarObjectPath(String catId) => '$catId/avatar.jpg';
+
+  static bool _isStorageNotFound(Object error) {
+    if (error is StorageException) {
+      final String code = (error.statusCode ?? '').trim();
+      final String msg = error.message.toLowerCase();
+      return code == '404' ||
+          code == '400' ||
+          msg.contains('not found') ||
+          msg.contains('no such object');
+    }
+    return false;
+  }
+
+  @override
+  Future<void> uploadCatAvatar({
+    required String catId,
+    required Uint8List bytes,
+  }) async {
+    try {
+      await _client.storage
+          .from(_catAvatarBucket)
+          .uploadBinary(
+            _catAvatarObjectPath(catId),
+            bytes,
+            fileOptions: const FileOptions(
+              contentType: 'image/jpeg',
+              upsert: true,
+              cacheControl: '3600',
+            ),
+          );
+    } catch (error) {
+      throw CloudActionException(
+        mapCloudErrorMessage(error),
+        permanent: isPermanentSyncError(error),
+      );
+    }
+  }
+
+  @override
+  Future<Uint8List?> downloadCatAvatar(
+    String catId, {
+    String? cacheNonce,
+  }) async {
+    try {
+      return await _client.storage
+          .from(_catAvatarBucket)
+          .download(
+            _catAvatarObjectPath(catId),
+            cacheNonce: cacheNonce,
+          );
+    } catch (error) {
+      if (_isStorageNotFound(error)) return null;
+      throw CloudActionException(mapCloudErrorMessage(error));
+    }
+  }
+
+  @override
+  Future<void> deleteCatAvatar(String catId) async {
+    try {
+      await _client.storage
+          .from(_catAvatarBucket)
+          .remove(<String>[_catAvatarObjectPath(catId)]);
+    } catch (error) {
+      if (_isStorageNotFound(error)) return;
+      throw CloudActionException(mapCloudErrorMessage(error));
     }
   }
 

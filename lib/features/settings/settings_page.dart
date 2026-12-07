@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -10,7 +11,9 @@ import '../../data/cloud/cloud_providers.dart';
 import '../../data/db/database.dart';
 import '../../data/models/history_range.dart';
 import '../../data/models/record_type.dart';
+import '../../data/photo/photo_store.dart';
 import '../../data/providers.dart';
+import '../cat/widgets/stored_photo.dart';
 import 'app_settings.dart';
 import 'backup_section.dart';
 
@@ -138,6 +141,12 @@ class SettingsPage extends ConsumerWidget {
                         subtitle: const Text('减少切换与反馈动效，同时遵循系统的减弱动画设置。'),
                         value: value.reduceMotion,
                         onChanged: enabled ? controller.setReduceMotion : null,
+                      ),
+                      const Divider(height: 20),
+                      _HomeBackgroundSetting(
+                        settings: value,
+                        enabled: enabled,
+                        palette: palette,
                       ),
                     ],
                   ),
@@ -276,7 +285,7 @@ class SettingsPage extends ConsumerWidget {
                       const Text('把相伴的日子，一次次记下来。'),
                       const SizedBox(height: 12),
                       Text(
-                        '未登录时数据仅保存在当前设备，不会自动同步到其他设备；登录后自动同步猫咪资料、记录与提醒规则，照片与首页磁贴布局仍保留在本机。',
+                        '未登录时数据仅保存在当前设备，不会自动同步到其他设备；登录后自动同步猫咪资料、猫咪头像、记录与提醒规则，记录照片、主页背景与首页磁贴布局仍保留在本机。',
                         style: TextStyle(color: palette.textSecondary),
                       ),
                       const SizedBox(height: 8),
@@ -753,4 +762,270 @@ class _SettingsNotice extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _HomeBackgroundSetting extends ConsumerStatefulWidget {
+  const _HomeBackgroundSetting({
+    required this.settings,
+    required this.enabled,
+    required this.palette,
+  });
+
+  final AppSettings settings;
+  final bool enabled;
+  final CreamPalette palette;
+
+  @override
+  ConsumerState<_HomeBackgroundSetting> createState() =>
+      _HomeBackgroundSettingState();
+}
+
+class _HomeBackgroundSettingState
+    extends ConsumerState<_HomeBackgroundSetting> {
+  bool _picking = false;
+  double? _draggingDim;
+
+  Future<void> _pickImage() async {
+    if (_picking || !widget.enabled) return;
+    setState(() => _picking = true);
+    String? committedPath;
+    try {
+      final PhotoStore store = ref.read(photoStoreProvider);
+      final List<PendingPhoto> picked = await store.pickGallery(maxCount: 1);
+      if (!mounted || picked.isEmpty) return;
+      final List<String> savedPaths = await store.commit(<PendingPhoto>[
+        picked.first,
+      ]);
+      if (savedPaths.length != 1 || savedPaths.single.trim().isEmpty) {
+        throw const PhotoDecodeException();
+      }
+      committedPath = savedPaths.single;
+      final String? previousPath = widget.settings.homeBackgroundPath;
+      await ref
+          .read(appSettingsProvider.notifier)
+          .setHomeBackgroundPath(committedPath);
+      if (!mounted) return;
+      if (ref.read(appSettingsWriteStateProvider).error != null) {
+        try {
+          await store.delete(committedPath);
+        } catch (_) {}
+        return;
+      }
+      if (previousPath != null &&
+          previousPath.isNotEmpty &&
+          previousPath != committedPath) {
+        try {
+          await store.delete(previousPath);
+        } catch (_) {
+          // 启动孤儿清理会兜底回收旧背景文件。
+        }
+      }
+      if (mounted) {
+        showPawToast(context, '已更新主页背景');
+      }
+    } on PhotoDecodeException catch (error) {
+      if (mounted) showPawToast(context, error.toString());
+    } on PlatformException catch (error) {
+      if (mounted) {
+        final String code = error.code.toLowerCase();
+        if (code == 'already_active') return;
+        final bool denied =
+            code.contains('denied') || code.contains('permission');
+        showPawToast(context, denied ? '未获得相册权限，可在系统设置中开启' : '无法读取所选图片，请重试');
+      }
+    } catch (_) {
+      if (committedPath != null) {
+        try {
+          await ref.read(photoStoreProvider).delete(committedPath);
+        } catch (_) {}
+      }
+      if (mounted) {
+        showPawToast(context, '更换背景失败，请重试');
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _clearImage() async {
+    if (_picking || !widget.enabled) return;
+    final String? previousPath = widget.settings.homeBackgroundPath;
+    if (previousPath == null || previousPath.isEmpty) return;
+    setState(() => _picking = true);
+    try {
+      await ref.read(appSettingsProvider.notifier).clearHomeBackground();
+      if (!mounted) return;
+      if (ref.read(appSettingsWriteStateProvider).error == null) {
+        try {
+          await ref.read(photoStoreProvider).delete(previousPath);
+        } catch (_) {}
+        if (mounted) {
+          showPawToast(context, '已恢复默认主页背景');
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String? bgPath = widget.settings.homeBackgroundPath;
+    final bool hasCustom = bgPath != null && bgPath.isNotEmpty;
+    final double dim = _draggingDim ?? widget.settings.homeBackgroundDim;
+    final bool busy = !widget.enabled || _picking;
+    final Color primary = Theme.of(context).colorScheme.primary;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox.square(
+                key: const ValueKey<String>('settings-home-bg-preview'),
+                dimension: 48,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    if (hasCustom)
+                      StoredPhoto(path: bgPath, fit: BoxFit.cover)
+                    else
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color.lerp(
+                                widget.palette.background,
+                                primary,
+                                0.22,
+                              )!,
+                              Color.lerp(
+                                widget.palette.surfaceVariant,
+                                primary,
+                                0.10,
+                              )!,
+                            ],
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.wallpaper_outlined,
+                          size: 20,
+                          color: widget.palette.textSecondary,
+                        ),
+                      ),
+                    if (hasCustom)
+                      ColoredBox(
+                        color: widget.palette.background.withValues(alpha: dim),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('主页背景', style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 2),
+                  Text(
+                    hasCustom
+                        ? '已自定义 · 仅保存在本机，不会同步到其他设备'
+                        : '仅保存在本机，不会同步到其他设备',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: widget.palette.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              key: const ValueKey<String>('settings-pick-home-bg'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+              ),
+              onPressed: busy ? null : _pickImage,
+              child: _picking
+                  ? const SizedBox.square(
+                      dimension: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(hasCustom ? '更换' : '选择'),
+            ),
+            if (hasCustom) ...<Widget>[
+              const SizedBox(width: 4),
+              TextButton(
+                key: const ValueKey<String>('settings-clear-home-bg'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                ),
+                onPressed: busy ? null : _clearImage,
+                child: const Text('恢复默认'),
+              ),
+            ],
+          ],
+        ),
+        if (hasCustom) ...<Widget>[
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Text(
+                '柔光遮罩',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: widget.palette.textSecondary,
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  key: const ValueKey<String>('settings-home-bg-dim'),
+                  value: dim.clamp(
+                    AppSettings.minHomeBackgroundDim,
+                    AppSettings.maxHomeBackgroundDim,
+                  ),
+                  min: AppSettings.minHomeBackgroundDim,
+                  max: AppSettings.maxHomeBackgroundDim,
+                  divisions: 16,
+                  label: '${(dim * 100).round()}%',
+                  onChanged: busy
+                      ? null
+                      : (double v) => setState(() => _draggingDim = v),
+                  onChangeEnd: busy
+                      ? null
+                      : (double v) {
+                          setState(() => _draggingDim = null);
+                          ref
+                              .read(appSettingsProvider.notifier)
+                              .setHomeBackgroundDim(v);
+                        },
+                ),
+              ),
+              SizedBox(
+                width: 38,
+                child: Text(
+                  '${(dim * 100).round()}%',
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: widget.palette.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
 }

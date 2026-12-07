@@ -21,7 +21,13 @@ class AppSettings {
     this.defaultHistoryRange = HistoryRange.days90,
     this.defaultIntervals = const <String, int>{},
     this.favoriteFoodBrands = const <String>[],
+    this.homeBackgroundPath,
+    this.homeBackgroundDim = defaultHomeBackgroundDim,
   });
+
+  static const double defaultHomeBackgroundDim = 0.32;
+  static const double minHomeBackgroundDim = 0.0;
+  static const double maxHomeBackgroundDim = 0.80;
 
   final ThemeMode themeMode;
   final bool reduceMotion;
@@ -36,6 +42,12 @@ class AppSettings {
 
   /// 用户保存的常用猫粮品牌（去重保序，最多 50 个）。
   final List<String> favoriteFoodBrands;
+
+  /// 仅保存在本机的主页自定义背景图逻辑路径（`photos/<uuid>.jpg`），不随云同步。
+  final String? homeBackgroundPath;
+
+  /// 自定义主页背景上的柔光遮罩不透明度（0.0 ~ 0.80），保证前景文字与磁贴清晰可读。
+  final double homeBackgroundDim;
 
   TimeOfDay get notificationTime =>
       TimeOfDay(hour: notificationHour, minute: notificationMinute);
@@ -57,6 +69,9 @@ class AppSettings {
     HistoryRange? defaultHistoryRange,
     Map<String, int>? defaultIntervals,
     List<String>? favoriteFoodBrands,
+    String? homeBackgroundPath,
+    bool clearHomeBackground = false,
+    double? homeBackgroundDim,
   }) => AppSettings(
     themeMode: themeMode ?? this.themeMode,
     reduceMotion: reduceMotion ?? this.reduceMotion,
@@ -72,7 +87,33 @@ class AppSettings {
     favoriteFoodBrands: favoriteFoodBrands == null
         ? this.favoriteFoodBrands
         : normalizeFoodBrands(favoriteFoodBrands),
+    homeBackgroundPath: clearHomeBackground
+        ? null
+        : (homeBackgroundPath ?? this.homeBackgroundPath),
+    homeBackgroundDim: normalizeHomeBackgroundDim(
+      homeBackgroundDim ?? this.homeBackgroundDim,
+    ),
   );
+
+  static String? normalizeHomeBackgroundPath(Object? raw) {
+    if (raw is! String) return null;
+    final String trimmed = raw.trim();
+    if (!trimmed.startsWith('photos/') || trimmed.length > 256) return null;
+    final String name = trimmed.substring('photos/'.length);
+    if (name.isEmpty ||
+        name != name.trim() ||
+        name.endsWith('.') ||
+        RegExp(r'[/\\\x00-\x1f<>:"|?*]').hasMatch(name)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  static double normalizeHomeBackgroundDim(num value) {
+    final double v = value.toDouble();
+    if (!v.isFinite) return defaultHomeBackgroundDim;
+    return v.clamp(minHomeBackgroundDim, maxHomeBackgroundDim).toDouble();
+  }
 
   static List<String> normalizeFoodBrands(Iterable<Object?> raw) {
     final List<String> result = <String>[];
@@ -102,6 +143,10 @@ class AppSettings {
     'defaultHistoryRange': defaultHistoryRange.name,
     if (defaultIntervals.isNotEmpty) 'defaultIntervals': defaultIntervals,
     if (favoriteFoodBrands.isNotEmpty) 'favoriteFoodBrands': favoriteFoodBrands,
+    'homeBackgroundPath': ?homeBackgroundPath,
+    if (homeBackgroundPath != null ||
+        homeBackgroundDim != defaultHomeBackgroundDim)
+      'homeBackgroundDim': homeBackgroundDim,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -143,6 +188,13 @@ class AppSettings {
         : const <String>[];
     final Object? hour = json['notificationHour'];
     final Object? minute = json['notificationMinute'];
+    final String? bgPath = normalizeHomeBackgroundPath(
+      json['homeBackgroundPath'],
+    );
+    final Object? rawBgDim = json['homeBackgroundDim'];
+    final double bgDim = rawBgDim is num
+        ? normalizeHomeBackgroundDim(rawBgDim)
+        : defaultHomeBackgroundDim;
     return AppSettings(
       themeMode: mode ?? ThemeMode.system,
       reduceMotion: json['reduceMotion'] is bool
@@ -163,6 +215,8 @@ class AppSettings {
           ? const <String, int>{}
           : Map<String, int>.unmodifiable(intervals),
       favoriteFoodBrands: brands,
+      homeBackgroundPath: bgPath,
+      homeBackgroundDim: bgDim,
     );
   }
 
@@ -177,7 +231,9 @@ class AppSettings {
       hapticsEnabled == other.hapticsEnabled &&
       defaultHistoryRange == other.defaultHistoryRange &&
       mapEquals(defaultIntervals, other.defaultIntervals) &&
-      listEquals(favoriteFoodBrands, other.favoriteFoodBrands);
+      listEquals(favoriteFoodBrands, other.favoriteFoodBrands) &&
+      homeBackgroundPath == other.homeBackgroundPath &&
+      homeBackgroundDim == other.homeBackgroundDim;
 
   @override
   int get hashCode {
@@ -194,6 +250,8 @@ class AppSettings {
         for (final String key in keys) Object.hash(key, defaultIntervals[key]),
       ]),
       Object.hashAll(favoriteFoodBrands),
+      homeBackgroundPath,
+      homeBackgroundDim,
     );
   }
 }
@@ -382,6 +440,24 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
       notificationMinute: value.minute,
     ),
   );
+
+  Future<void> setHomeBackgroundPath(String? path) => _enqueue((current) {
+    if (path == null) {
+      return current.copyWith(clearHomeBackground: true);
+    }
+    final String? normalized = AppSettings.normalizeHomeBackgroundPath(path);
+    if (normalized == null) return current;
+    return current.copyWith(homeBackgroundPath: normalized);
+  });
+
+  Future<void> setHomeBackgroundDim(double dim) => _enqueue(
+    (current) => current.copyWith(
+      homeBackgroundDim: AppSettings.normalizeHomeBackgroundDim(dim),
+    ),
+  );
+
+  Future<void> clearHomeBackground() =>
+      _enqueue((current) => current.copyWith(clearHomeBackground: true));
 
   Future<void> retryLastWrite() {
     if (!ref.mounted) return Future<void>.value();

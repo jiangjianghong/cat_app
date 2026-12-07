@@ -229,4 +229,40 @@ void main() {
         .setThemeMode(ThemeMode.system);
     expect(repository.writes, isEmpty);
   });
+
+  test('本地主页自定义背景路径与柔光遮罩正确持久化、校验与恢复默认', () async {
+    String? stored;
+    final repository = SharedPreferencesAppSettingsRepository(
+      read: () async => stored,
+      write: (value) async {
+        stored = value;
+      },
+    );
+    const settings = AppSettings(
+      homeBackgroundPath: 'photos/custom-bg.jpg',
+      homeBackgroundDim: 0.45,
+    );
+    await repository.save(settings);
+    expect(await repository.load(), settings);
+
+    // 非法路径会被安全忽略，超范围遮罩会被夹逼到合法区间
+    final sanitized = AppSettings.fromJson(<String, dynamic>{
+      'version': 1,
+      'homeBackgroundPath': '../evil.jpg',
+      'homeBackgroundDim': 1.5,
+    });
+    expect(sanitized.homeBackgroundPath, isNull);
+    expect(sanitized.homeBackgroundDim, AppSettings.maxHomeBackgroundDim);
+
+    final memRepo = _Repository();
+    final container = containerFor(memRepo);
+    await container.read(appSettingsProvider.future);
+    final controller = container.read(appSettingsProvider.notifier);
+    await controller.setHomeBackgroundPath('photos/bg-1.jpg');
+    await controller.setHomeBackgroundDim(0.5);
+    expect(memRepo.saved.homeBackgroundPath, 'photos/bg-1.jpg');
+    expect(memRepo.saved.homeBackgroundDim, 0.5);
+    await controller.clearHomeBackground();
+    expect(memRepo.saved.homeBackgroundPath, isNull);
+  });
 }

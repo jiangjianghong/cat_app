@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,8 +12,10 @@ import '../../core/widgets/ambient_backdrop.dart';
 import '../../core/widgets/cat_refresh_indicator.dart';
 import '../../core/widgets/paw_toast.dart';
 import '../../core/widgets/sleeping_cat_illustration.dart';
+import '../../data/cloud/cloud_error_mapper.dart';
 import '../../data/cloud/cloud_models.dart';
 import '../../data/cloud/cloud_providers.dart';
+import '../../data/cloud/sync_engine.dart';
 import '../../data/db/database.dart';
 import '../../data/db/web_database_options.dart';
 import '../../data/models/record_type.dart';
@@ -23,12 +26,14 @@ import '../drawer/category_drawer.dart';
 import '../record/record_sheet.dart';
 import '../reminders/reminder_providers.dart';
 import '../reminders/reminder_summary.dart';
+import '../settings/app_settings.dart';
 import 'drawer_motion.dart';
 import 'tile_edit_mode.dart';
+import 'tile_motion.dart';
 import 'widgets/cat_switcher.dart';
 import 'widgets/edit_mode_bar.dart';
-import 'widgets/tile_grid.dart';
 import 'widgets/tile_display_batch.dart';
+import 'widgets/tile_grid.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -62,16 +67,110 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-class _HomeScaffold extends ConsumerWidget {
+class _HomeScaffold extends ConsumerStatefulWidget {
   const _HomeScaffold({required this.cat, required this.accent});
 
   final Cat? cat;
   final Color accent;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_HomeScaffold> createState() => _HomeScaffoldState();
+}
+
+class _HomeScaffoldState extends ConsumerState<_HomeScaffold> {
+  final CategoryDrawerController _drawerController = CategoryDrawerController();
+  bool _manualRefreshing = false;
+
+  bool get _showRefreshButton =>
+      kIsWeb ||
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.linux;
+
+  Future<void> _onRefreshButtonPressed() async {
+    if (_manualRefreshing) return;
+    setState(() => _manualRefreshing = true);
+    try {
+      await _refresh(showFeedback: true);
+    } finally {
+      if (mounted) setState(() => _manualRefreshing = false);
+    }
+  }
+
+  Future<void> _refresh({bool showFeedback = false}) async {
+    final Cat? currentCat = widget.cat;
+    final String? catId = currentCat?.id;
+    // Keep autoDispose/stream providers actively subscribed during refresh so
+    // Riverpod 3 never disposes or pauses in-flight streams while tiles reload.
+    final subscriptions = <ProviderSubscription<Object?>>[
+      if (catId != null)
+        ref.listenManual(tileWeightTrendRecordsProvider(catId), (_, _) {}),
+    ];
+    final bool signedIn =
+        ref.read(authUserProvider).value != null ||
+        ref.read(cloudGatewayProvider).currentUser != null;
+    try {
+      if (signedIn) {
+        final SyncEngine sync = ref.read(syncEngineProvider);
+        await sync.syncNow(forceFullPull: true, rethrowOnError: true);
+      }
+      ref.invalidate(localDayProvider);
+      ref.invalidate(tileRecordsProvider);
+      ref.invalidate(tileRuleProvider);
+      ref.invalidate(reminderScheduleProvider);
+      ref.invalidate(reminderClockProvider);
+      if (catId == null) {
+        await ref.refresh(catsProvider.future).then<void>((_) {});
+      } else {
+        await Future.wait<void>([
+          ref.refresh(catsProvider.future).then<void>((_) {}),
+          ref
+              .refresh(tileWeightTrendRecordsProvider(catId).future)
+              .then<void>((_) {}),
+          ref.refresh(tilesProvider(catId).future).then<void>((tiles) async {
+            if (!mounted) return;
+            final futures = <Future<Object?>>[];
+            for (final tile in tiles) {
+              final type = RecordType.fromStorageKey(tile.recordType);
+              if (type == null) continue;
+              final key = (catId: catId, type: type);
+              subscriptions.add(
+                ref.listenManual(tileRecordsProvider(key), (_, _) {}),
+              );
+              subscriptions.add(
+                ref.listenManual(tileRuleProvider(key), (_, _) {}),
+              );
+              futures.add(ref.read(tileRecordsProvider(key).future));
+              futures.add(ref.read(tileRuleProvider(key).future));
+            }
+            await Future.wait<Object?>(futures);
+          }),
+        ]);
+      }
+      if (mounted && (showFeedback || signedIn)) {
+        showPawToast(context, signedIn ? '已同步最新数据' : '已刷新');
+      }
+    } catch (error) {
+      if (mounted) {
+        final String message = signedIn
+            ? mapCloudErrorMessage(error)
+            : '刷新失败，请稍后重试';
+        showPawToast(context, message);
+      }
+    } finally {
+      for (final sub in subscriptions) {
+        sub.close();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
     final bool editing = ref.watch(tileEditModeProvider);
+    final AppSettings settings =
+        ref.watch(appSettingsProvider).value ?? const AppSettings();
+    final Cat? cat = widget.cat;
     final Widget? stateBody = ref
         .watch(catsProvider)
         .when<Widget?>(
@@ -88,8 +187,9 @@ class _HomeScaffold extends ConsumerWidget {
               ref.invalidate(catsProvider);
             },
           ),
-          data: (List<Cat> cats) =>
-              cat == null ? _Empty(palette: palette) : null,
+          data: (List<Cat> cats) => cat == null
+              ? _Empty(palette: palette, onRefresh: () => _refresh())
+              : null,
         );
 
     return PopScope<Object?>(
@@ -100,15 +200,20 @@ class _HomeScaffold extends ConsumerWidget {
       child: Scaffold(
         backgroundColor: Color.lerp(
           palette.background,
-          accent,
+          widget.accent,
           Theme.of(context).brightness == Brightness.dark ? 0.10 : 0.07,
         ),
-        body: SafeArea(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              AmbientBackdrop(color: accent),
-              stateBody == null
+        body: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            _HomeBackgroundLayer(
+              accent: widget.accent,
+              palette: palette,
+              backgroundPath: settings.homeBackgroundPath,
+              dim: settings.homeBackgroundDim,
+            ),
+            SafeArea(
+              child: stateBody == null
                   ? GestureDetector(
                       // 编辑态时接住落到空白处的点击，这是三条退出路径之一。
                       //
@@ -135,18 +240,21 @@ class _HomeScaffold extends ConsumerWidget {
                         fit: StackFit.expand,
                         children: <Widget>[
                           DrawerHomeTransform(
-                            child: _content(context, ref, editing),
+                            child: _content(context, editing, cat!),
                           ),
                           CategoryDrawer(
-                            catId: cat!.id,
+                            catId: cat.id,
+                            showCollapsedHandle: false,
+                            controller: _drawerController,
                             onOpenRecord: (RecordType type) {
                               final TileState? currentState = ref.read(
-                                tileStateProvider((catId: cat!.id, type: type)),
+                                tileStateProvider((catId: cat.id, type: type)),
                               );
                               showRecordSheet(
                                 context,
-                                catId: cat!.id,
+                                catId: cat.id,
                                 type: type,
+                                focusHomeBackdrop: true,
                                 lastNumericValue: currentState is TileValue
                                     ? currentState.value
                                     : null,
@@ -154,13 +262,13 @@ class _HomeScaffold extends ConsumerWidget {
                             },
                             onOpenHistory: (RecordType type) {
                               context.push(
-                                '/cats/${Uri.encodeComponent(cat!.id)}/records/${type.storageKey}',
+                                '/cats/${Uri.encodeComponent(cat.id)}/records/${type.storageKey}',
                               );
                             },
                           ),
                           Align(
                             alignment: Alignment.topCenter,
-                            // 不再包 SafeArea：body 已经是 SafeArea，编辑条作为这个
+                            // 不再包 SafeArea：外层已经是 SafeArea，编辑条作为这个
                             // Stack 的子节点本就在安全区内，再包一层是双倍顶部内距。
                             child: EditModeBar(
                               visible: editing,
@@ -174,79 +282,38 @@ class _HomeScaffold extends ConsumerWidget {
                     )
                   : Stack(
                       fit: StackFit.expand,
-                      children: [
+                      children: <Widget>[
                         stateBody,
-                        const Positioned(
+                        Positioned(
                           top: 16,
                           right: 20,
-                          child: _SettingsButton(),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (_showRefreshButton)
+                                _RefreshButton(
+                                  refreshing: _manualRefreshing,
+                                  onPressed: _onRefreshButtonPressed,
+                                ),
+                              const _SettingsButton(),
+                            ],
+                          ),
                         ),
                       ],
                     ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Future<void> _refresh(BuildContext context, WidgetRef ref) async {
-    final catId = cat!.id;
-    // Keep autoDispose/stream providers actively subscribed during refresh so
-    // Riverpod 3 never disposes or pauses in-flight streams while tiles reload.
-    final subscriptions = <ProviderSubscription<Object?>>[
-      ref.listenManual(tileWeightTrendRecordsProvider(catId), (_, _) {}),
-    ];
-    try {
-      if (ref.read(authUserProvider).value != null) {
-        await ref.read(syncEngineProvider).syncNow();
-      }
-      ref.invalidate(localDayProvider);
-      ref.invalidate(tileRecordsProvider);
-      ref.invalidate(tileRuleProvider);
-      ref.invalidate(reminderScheduleProvider);
-      ref.invalidate(reminderClockProvider);
-      await Future.wait<void>([
-        ref.refresh(catsProvider.future).then<void>((_) {}),
-        ref
-            .refresh(tileWeightTrendRecordsProvider(catId).future)
-            .then<void>((_) {}),
-        ref.refresh(tilesProvider(catId).future).then<void>((tiles) async {
-          if (!context.mounted) return;
-          final futures = <Future<Object?>>[];
-          for (final tile in tiles) {
-            final type = RecordType.fromStorageKey(tile.recordType);
-            if (type == null) continue;
-            final key = (catId: catId, type: type);
-            subscriptions.add(
-              ref.listenManual(tileRecordsProvider(key), (_, _) {}),
-            );
-            subscriptions.add(
-              ref.listenManual(tileRuleProvider(key), (_, _) {}),
-            );
-            futures.add(ref.read(tileRecordsProvider(key).future));
-            futures.add(ref.read(tileRuleProvider(key).future));
-          }
-          await Future.wait<Object?>(futures);
-        }),
-      ]);
-    } catch (_) {
-      if (context.mounted) {
-        showPawToast(context, '刷新失败，请稍后重试');
-      }
-    } finally {
-      for (final sub in subscriptions) {
-        sub.close();
-      }
-    }
-  }
-
-  Widget _content(BuildContext context, WidgetRef ref, bool editing) {
+  Widget _content(BuildContext context, bool editing, Cat cat) {
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
 
     return CatRefreshIndicator(
       enabled: !editing,
-      onRefresh: () => _refresh(context, ref),
+      onRefresh: () => _refresh(),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: <Widget>[
@@ -255,12 +322,17 @@ class _HomeScaffold extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+                children: <Widget>[
                   Expanded(
-                    child: _Greeting(cat: cat!, palette: palette),
+                    child: _Greeting(cat: cat, palette: palette),
                   ),
                   const SizedBox(width: 4),
-                  _RemindersButton(catId: cat!.id),
+                  if (_showRefreshButton)
+                    _RefreshButton(
+                      refreshing: _manualRefreshing,
+                      onPressed: _onRefreshButtonPressed,
+                    ),
+                  _RemindersButton(catId: cat.id),
                   const _SettingsButton(),
                 ],
               ),
@@ -276,20 +348,21 @@ class _HomeScaffold extends ConsumerWidget {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-              child: ReminderSummary(catId: cat!.id),
+              child: ReminderSummary(catId: cat.id),
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
             sliver: SliverToBoxAdapter(
               child: TileGrid(
-                catId: cat!.id,
-                accent: accent,
-                onOpenHistory: ({required String catId, required RecordType type}) {
-                  context.push(
-                    '/cats/${Uri.encodeComponent(catId)}/records/${type.storageKey}',
-                  );
-                },
+                catId: cat.id,
+                accent: widget.accent,
+                onOpenHistory:
+                    ({required String catId, required RecordType type}) {
+                      context.push(
+                        '/cats/${Uri.encodeComponent(catId)}/records/${type.storageKey}',
+                      );
+                    },
                 onOpenRecord:
                     ({
                       required String catId,
@@ -304,6 +377,7 @@ class _HomeScaffold extends ConsumerWidget {
                         catId: catId,
                         type: type,
                         sourceRect: sourceRect,
+                        focusHomeBackdrop: true,
                         lastNumericValue: currentState is TileValue
                             ? currentState.value
                             : null,
@@ -312,7 +386,215 @@ class _HomeScaffold extends ConsumerWidget {
               ),
             ),
           ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
+              child: Center(
+                child: _BottomAddRecordButton(
+                  catId: cat.id,
+                  editing: editing,
+                  palette: palette,
+                  onTap: _drawerController.open,
+                ),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _HomeBackgroundLayer extends ConsumerWidget {
+  const _HomeBackgroundLayer({
+    required this.accent,
+    required this.palette,
+    required this.backgroundPath,
+    required this.dim,
+  });
+
+  final Color accent;
+  final CreamPalette palette;
+  final String? backgroundPath;
+  final double dim;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final String? path = backgroundPath?.trim();
+    if (path == null || path.isEmpty) {
+      return AmbientBackdrop(color: accent);
+    }
+    final AsyncValue<Uint8List?> bytes = ref.watch(
+      storedPhotoBytesProvider(path),
+    );
+    final Uint8List? data = bytes.value;
+    if (data == null || data.isEmpty) {
+      return AmbientBackdrop(color: accent);
+    }
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: HomeBackdropFocusBlur(
+          child: Stack(
+            key: const ValueKey<String>('home-custom-background'),
+            fit: StackFit.expand,
+            children: <Widget>[
+              Image.memory(
+                data,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => AmbientBackdrop(color: accent),
+              ),
+              if (dim > 0)
+                ColoredBox(
+                  key: const ValueKey<String>('home-custom-background-scrim'),
+                  color: palette.background.withValues(alpha: dim),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomAddRecordButton extends StatelessWidget {
+  const _BottomAddRecordButton({
+    required this.catId,
+    required this.editing,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String catId;
+  final bool editing;
+  final CreamPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return TileMotionAnchor(
+      catId: catId,
+      role: TileMotionRole.drawerHandle,
+      child: IgnorePointer(
+        ignoring: editing,
+        child: AnimatedOpacity(
+          opacity: editing ? 0 : 1,
+          duration: reduceMotion ? Duration.zero : AppDurations.normal,
+          curve: AppCurves.emphasized,
+          child: Semantics(
+            label: '打开分类',
+            button: true,
+            child: Material(
+              key: const ValueKey<String>('home-add-record-button'),
+              color: palette.surface.withValues(alpha: isDark ? 0.68 : 0.78),
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: palette.divider.withValues(alpha: isDark ? 0.65 : 0.85),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.add,
+                        size: 16,
+                        color: palette.textSecondary,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '添加记录',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RefreshButton extends StatefulWidget {
+  const _RefreshButton({
+    required this.refreshing,
+    required this.onPressed,
+  });
+
+  final bool refreshing;
+  final VoidCallback onPressed;
+
+  @override
+  State<_RefreshButton> createState() => _RefreshButtonState();
+}
+
+class _RefreshButtonState extends State<_RefreshButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
+
+  void _syncSpin() {
+    final bool reduce = MediaQuery.disableAnimationsOf(context);
+    if (widget.refreshing && !reduce && TickerMode.valuesOf(context).enabled) {
+      if (!_spin.isAnimating) _spin.repeat();
+    } else {
+      _spin.stop();
+      if (!widget.refreshing) _spin.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncSpin();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RefreshButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshing != widget.refreshing) {
+      _syncSpin();
+    }
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey<String>('home-refresh'),
+      tooltip: widget.refreshing ? '正在刷新同步…' : '刷新并同步',
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      onPressed: widget.refreshing ? null : widget.onPressed,
+      icon: RotationTransition(
+        turns: _spin,
+        child: const Icon(Icons.refresh_rounded),
       ),
     );
   }
@@ -451,43 +733,64 @@ class _Greeting extends ConsumerWidget {
 }
 
 class _Empty extends ConsumerWidget {
-  const _Empty({required this.palette});
+  const _Empty({required this.palette, required this.onRefresh});
 
   final CreamPalette palette;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AuthUserSummary? user = ref.watch(authUserProvider).value;
     final int inviteCount =
         ref.watch(syncUiStateProvider).value?.incomingInvitesCount ?? 0;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          const SleepingCatIllustration(),
-          const SizedBox(height: 16),
-          Text(
-            '还没有猫咪',
-            style: TextStyle(fontSize: 15, color: palette.textSecondary),
-          ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: () => context.push('/cats/new'),
-            icon: const Icon(Icons.add),
-            label: const Text('创建第一只猫'),
-            style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
-          ),
-          if (user != null) ...<Widget>[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => context.push('/account'),
-              icon: const Icon(Icons.group_add_outlined, size: 18),
-              label: Text(
-                inviteCount > 0 ? '查看共同管理邀请 ($inviteCount)' : '输入邀请码加入小猫',
+    return CatRefreshIndicator(
+      onRefresh: onRefresh,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          return SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const SleepingCatIllustration(),
+                    const SizedBox(height: 16),
+                    Text(
+                      '还没有猫咪',
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: () => context.push('/cats/new'),
+                      icon: const Icon(Icons.add),
+                      label: const Text('创建第一只猫'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(44, 44),
+                      ),
+                    ),
+                    if (user != null) ...<Widget>[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: () => context.push('/account'),
+                        icon: const Icon(Icons.group_add_outlined, size: 18),
+                        label: Text(
+                          inviteCount > 0
+                              ? '查看共同管理邀请 ($inviteCount)'
+                              : '输入邀请码加入小猫',
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
-          ],
-        ],
+          );
+        },
       ),
     );
   }

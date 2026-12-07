@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app/app.dart';
 import 'data/cloud/supabase_config.dart';
 import 'data/providers.dart';
+import 'features/settings/app_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,7 +20,22 @@ Future<void> main() async {
 
 Future<void> _cleanPhotoOrphans(ProviderContainer container) async {
   try {
-    await container.read(catProfileServiceProvider).cleanOrphans();
+    final Set<String> extra = <String>{};
+    try {
+      final AppSettings settings = await container.read(
+        appSettingsProvider.future,
+      );
+      final String? bgPath = settings.homeBackgroundPath?.trim();
+      if (bgPath != null && bgPath.isNotEmpty) {
+        extra.add(bgPath);
+      }
+    } catch (_) {
+      // 设置读取失败时保守跳过本次孤儿扫描，避免误删主页自定义背景。
+      return;
+    }
+    await container
+        .read(catProfileServiceProvider)
+        .cleanOrphans(extraReferencedPaths: extra);
   } catch (_) {
     // 清理是后台维护任务，失败不应阻塞首页启动。
   }

@@ -242,7 +242,7 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    '头像仅保存在本机，不会上传云端',
+                    '猫咪头像会随档案同步，记录照片仍仅保存在本机',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: CreamPalette.of(
@@ -579,6 +579,10 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
       helpText: '选择日期',
       cancelText: '取消',
       confirmText: '确定',
+      fieldLabelText: '输入日期',
+      fieldHintText: '年/月/日',
+      errorFormatText: '日期格式无效',
+      errorInvalidText: '日期超出可选范围',
     );
     if (value != null && mounted) onChanged(value);
   }

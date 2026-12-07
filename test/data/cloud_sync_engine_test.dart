@@ -15,22 +15,35 @@ import '../helpers/fake_cloud_gateway.dart';
 import '../helpers/test_db.dart';
 
 class _MemoryPhotoStore implements PhotoStore {
+  final Map<String, Uint8List> files = <String, Uint8List>{};
   final List<String> deletedPaths = <String>[];
+  int _seq = 0;
 
   @override
   Future<void> cleanOrphans(Set<String> referencedPaths) async {}
 
   @override
-  Future<List<String>> commit(Iterable<PendingPhoto> photos) async =>
-      <String>[];
+  Future<List<String>> commit(Iterable<PendingPhoto> photos) async {
+    final List<String> paths = <String>[];
+    for (final PendingPhoto photo in photos) {
+      final String path = 'photos/committed-${++_seq}.jpg';
+      files[path] = Uint8List.fromList(photo.bytes);
+      paths.add(path);
+    }
+    return paths;
+  }
 
   @override
   Future<void> delete(String relativePath) async {
+    files.remove(relativePath);
     deletedPaths.add(relativePath);
   }
 
   @override
   Future<void> deleteMany(Iterable<String> relativePaths) async {
+    for (final String path in relativePaths) {
+      files.remove(path);
+    }
     deletedPaths.addAll(relativePaths);
   }
 
@@ -42,7 +55,8 @@ class _MemoryPhotoStore implements PhotoStore {
       <PendingPhoto>[];
 
   @override
-  Future<Uint8List?> readBytes(String relativePath) async => null;
+  Future<Uint8List?> readBytes(String relativePath) async =>
+      files[relativePath];
 }
 
 void main() {
@@ -284,5 +298,113 @@ void main() {
     });
     await Future<void>.delayed(const Duration(milliseconds: 350));
     expect(gateway.pullCallCount, greaterThan(beforePulls));
+  });
+
+  test('猫咪头像会上传和下载同步，记录照片严格保留本机不同步', () async {
+    final CatRepository catRepo = CatRepository(
+      db,
+      shouldQueueSync: () => true,
+    );
+    final RecordRepository recRepo = RecordRepository(
+      db,
+      shouldQueueSync: () => true,
+    );
+
+    final Uint8List avatarV1 = Uint8List.fromList(<int>[1, 2, 3, 4, 5, 6]);
+    photos.files['photos/local-avatar-v1.jpg'] = avatarV1;
+    final Cat localCat = await catRepo.create(
+      name: '麻薯',
+      avatarPath: 'photos/local-avatar-v1.jpg',
+    );
+    final CatRecord localRec = await recRepo.add(
+      catId: localCat.id,
+      type: RecordType.diary,
+      occurredAt: DateTime(2026, 12, 7, 11),
+      textValue: '带本地照片的日记',
+      photoPaths: <String>['photos/local-record-only.jpg'],
+    );
+
+    // 1. 推送上传：猫咪头像上传到云端，记录照片绝不上传
+    gateway.setUser(const AuthUserSummary(id: 'user-a', email: 'a@example.com'));
+    await engine.syncNow();
+
+    expect(gateway.avatarUploadCount, 1);
+    expect(gateway.remoteAvatars[localCat.id], avatarV1);
+    final String? uploadedVersion = gateway.remoteCats[localCat.id]?.avatarVersion;
+    expect(uploadedVersion, isNotNull);
+
+    // 2. 另一端更新猫咪头像并更新记录正文 -> 拉取后更新本机猫咪头像，但保留本机记录照片
+    final Uint8List avatarV2 = Uint8List.fromList(<int>[9, 8, 7, 6, 5, 4, 3]);
+    gateway.remoteAvatars[localCat.id] = avatarV2;
+    gateway.remoteCats[localCat.id] = RemoteCatRow(
+      id: localCat.id,
+      shareCode: 'CAT-A7K9M2P4',
+      ownerId: 'user-a',
+      myRole: CatRole.owner,
+      name: '小麻薯',
+      birthday: null,
+      gender: 'female',
+      breed: null,
+      isNeutered: false,
+      adoptedAt: null,
+      themeColorIndex: 1,
+      avatarVersion: 'remote-v2-hash',
+      createdAt: localCat.createdAt,
+      updatedAt: localCat.updatedAt + 5000,
+      deletedAt: null,
+    );
+    gateway.remoteRecords[localRec.id] = RemoteRecordRow(
+      id: localRec.id,
+      catId: localCat.id,
+      type: RecordType.diary.storageKey,
+      occurredAt: localRec.occurredAt,
+      numValue: null,
+      textValue: '远端更新后的正文',
+      extraJson: null,
+      createdBy: 'user-b',
+      createdAt: localRec.createdAt,
+      updatedAt: localRec.updatedAt + 5000,
+      deletedAt: null,
+    );
+
+    await engine.syncNow(forceFullPull: true);
+    expect(gateway.lastPullCursors, isEmpty);
+    expect(gateway.avatarDownloadCount, 1);
+
+    final Cat? updatedCat = await catRepo.getById(localCat.id);
+    expect(updatedCat?.name, '小麻薯');
+    expect(updatedCat?.avatarPath, isNotNull);
+    expect(updatedCat?.avatarPath, isNot('photos/local-avatar-v1.jpg'));
+    expect(await photos.readBytes(updatedCat!.avatarPath!), avatarV2);
+    expect(photos.deletedPaths, contains('photos/local-avatar-v1.jpg'));
+
+    final CatRecord? updatedRec = await recRepo.getById(localRec.id);
+    expect(updatedRec?.textValue, '远端更新后的正文');
+    expect(updatedRec?.photoPaths, localRec.photoPaths);
+
+    // 3. 远端移除猫咪头像 -> 拉取后清除本机猫咪头像并回收旧文件
+    final String downloadedPath = updatedCat.avatarPath!;
+    gateway.remoteAvatars.remove(localCat.id);
+    gateway.remoteCats[localCat.id] = RemoteCatRow(
+      id: localCat.id,
+      shareCode: 'CAT-A7K9M2P4',
+      ownerId: 'user-a',
+      myRole: CatRole.owner,
+      name: '小麻薯',
+      birthday: null,
+      gender: 'female',
+      breed: null,
+      isNeutered: false,
+      adoptedAt: null,
+      themeColorIndex: 1,
+      avatarVersion: null,
+      createdAt: localCat.createdAt,
+      updatedAt: localCat.updatedAt + 10000,
+      deletedAt: null,
+    );
+    await engine.syncNow();
+    final Cat? clearedCat = await catRepo.getById(localCat.id);
+    expect(clearedCat?.avatarPath, isNull);
+    expect(photos.deletedPaths, contains(downloadedPath));
   });
 }

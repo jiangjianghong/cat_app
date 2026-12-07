@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cat_app/data/cloud/cloud_gateway.dart';
 import 'package:cat_app/data/cloud/cloud_models.dart';
@@ -14,6 +15,7 @@ class FakeCloudGateway implements CloudGateway {
 
   final List<String> pushLog = <String>[];
   final Map<String, RemoteCatRow> remoteCats = <String, RemoteCatRow>{};
+  final Map<String, Uint8List> remoteAvatars = <String, Uint8List>{};
   final Map<String, RemoteRecordRow> remoteRecords =
       <String, RemoteRecordRow>{};
   final Map<String, RemoteReminderRuleRow> remoteRules =
@@ -24,6 +26,11 @@ class FakeCloudGateway implements CloudGateway {
   CatSharingOverview? sharingOverview;
 
   int pullCallCount = 0;
+  Map<String, String>? lastPullCursors;
+  int avatarUploadCount = 0;
+  int avatarDownloadCount = 0;
+  int avatarDeleteCount = 0;
+  bool failNextPull = false;
   int createdInviteCodeCount = 0;
   int createdDirectInviteCount = 0;
   String? lastDirectInviteIdentifier;
@@ -147,6 +154,8 @@ class FakeCloudGateway implements CloudGateway {
     required int createdAt,
     required int updatedAt,
     required int? deletedAt,
+    String? avatarVersion,
+    bool updateAvatar = false,
   }) async {
     pushLog.add('cat:$id');
     final RemoteCatRow? existing = remoteCats[id];
@@ -162,12 +171,38 @@ class FakeCloudGateway implements CloudGateway {
       isNeutered: isNeutered,
       adoptedAt: adoptedAt,
       themeColorIndex: themeColorIndex,
+      avatarVersion: updateAvatar ? avatarVersion : existing?.avatarVersion,
       createdAt: createdAt,
       updatedAt: updatedAt,
       deletedAt: deletedAt,
     );
     remoteCats[id] = saved;
     return saved;
+  }
+
+  @override
+  Future<void> uploadCatAvatar({
+    required String catId,
+    required Uint8List bytes,
+  }) async {
+    avatarUploadCount++;
+    remoteAvatars[catId] = Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<Uint8List?> downloadCatAvatar(
+    String catId, {
+    String? cacheNonce,
+  }) async {
+    avatarDownloadCount++;
+    final Uint8List? bytes = remoteAvatars[catId];
+    return bytes == null ? null : Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<void> deleteCatAvatar(String catId) async {
+    avatarDeleteCount++;
+    remoteAvatars.remove(catId);
   }
 
   @override
@@ -245,6 +280,11 @@ class FakeCloudGateway implements CloudGateway {
   @override
   Future<SyncBundle> pullSyncBundle(Map<String, String> catCursors) async {
     pullCallCount++;
+    lastPullCursors = Map<String, String>.from(catCursors);
+    if (failNextPull) {
+      failNextPull = false;
+      throw StateError('网络同步失败');
+    }
     return SyncBundle(
       serverNow: nextServerNow,
       myProfile: _currentUser == null ? null : remoteProfiles[_currentUser!.id],

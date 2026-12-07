@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:cat_app/app/app.dart';
+import 'package:cat_app/core/widgets/cat_refresh_indicator.dart';
 import 'package:cat_app/core/widgets/cream_card.dart';
+import 'package:cat_app/data/cloud/cloud_models.dart';
+import 'package:cat_app/data/cloud/cloud_providers.dart';
 import 'package:cat_app/data/db/database.dart';
+import 'package:cat_app/data/photo/photo_store.dart';
 import 'package:cat_app/data/providers.dart';
 import 'package:cat_app/data/repositories/cat_repository.dart';
 import 'package:cat_app/data/repositories/record_repository.dart';
 import 'package:cat_app/data/seed_service.dart';
+import 'package:cat_app/features/home/drawer_motion.dart';
 import 'package:cat_app/features/home/widgets/cat_switcher.dart';
 import 'package:cat_app/features/home/home_page.dart';
 import 'package:cat_app/features/home/widgets/edit_mode_bar.dart';
@@ -15,14 +22,18 @@ import 'package:cat_app/features/record/record_sheet.dart';
 import 'package:cat_app/features/reminders/reminder_providers.dart';
 import 'package:cat_app/features/settings/app_settings.dart';
 import 'package:cat_app/features/drawer/category_drawer.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
-import '../helpers/test_db.dart';
+import '../data/photo_store_test.dart' show MemoryPhotoStore;
 import '../helpers/app_preferences.dart';
+import '../helpers/fake_cloud_gateway.dart';
+import '../helpers/test_db.dart';
 
 /// 代替 `pumpAndSettle`。
 ///
@@ -240,7 +251,16 @@ void main() {
   testWidgets('从分类抽屉点击日记打开同一个记录弹窗', (WidgetTester tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text('添加记录').first);
+    final Finder addBtn = find.byKey(
+      const ValueKey<String>('home-add-record-button'),
+    );
+    await tester.scrollUntilVisible(
+      addBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tester.tap(addBtn);
     // Start the spring clock before advancing through its bounded transition.
     await tester.pump();
     await settle(tester);
@@ -331,26 +351,266 @@ void main() {
     expect(find.text('保存'), findsNothing, reason: '编辑态里单击不开弹窗');
   });
 
-  testWidgets('编辑态时抽屉把手淡出', (WidgetTester tester) async {
+  testWidgets('主页默认不常驻底部整条，编辑态时底部添加记录小按钮淡出', (WidgetTester tester) async {
     await pumpApp(tester);
-    final Finder panel = find.byKey(
-      const ValueKey<String>('category-drawer-panel'),
+    expect(
+      find.byKey(const ValueKey<String>('category-drawer-panel')),
+      findsNothing,
+      reason: '收起态不应在主页底部常驻占用一条空间',
     );
-    expect(panel, findsOneWidget);
+    final Finder addButton = find.byKey(
+      const ValueKey<String>('home-add-record-button'),
+    );
+    await tester.scrollUntilVisible(
+      addButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    expect(addButton, findsOneWidget);
 
-    await tester.longPress(find.text('体重'));
+    await tester.longPress(find.byType(TileCard).last);
     await settle(tester);
 
     // AnimatedOpacity 渲染出来的是 FadeTransition 而不是 Opacity。
     final FadeTransition fade = tester.widget<FadeTransition>(
-      find.ancestor(of: panel, matching: find.byType(FadeTransition)).first,
+      find.ancestor(of: addButton, matching: find.byType(FadeTransition)).first,
     );
     expect(fade.opacity.value, 0);
 
     final IgnorePointer guard = tester.widget<IgnorePointer>(
-      find.ancestor(of: panel, matching: find.byType(IgnorePointer)).first,
+      find.ancestor(of: addButton, matching: find.byType(IgnorePointer)).first,
     );
     expect(guard.ignoring, isTrue, reason: '看不见就不该点得到');
+  });
+
+  testWidgets('点击磁贴弹窗与添加记录一样驱动首页模糊与聚焦缩放效果', (
+    WidgetTester tester,
+  ) async {
+    await pumpApp(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(HomePage)),
+    );
+    final motion = container.read(drawerMotionProvider);
+    expect(motion.progress, 0);
+    expect(
+      tester
+          .widget<ImageFiltered>(
+            find.byKey(const ValueKey<String>('drawer-home-blur')),
+          )
+          .enabled,
+      isFalse,
+    );
+
+    await tester.tap(find.text('体重').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.byType(RecordSheet), findsOneWidget);
+    expect(motion.progress, greaterThan(0.5));
+    expect(
+      tester
+          .widget<ImageFiltered>(
+            find.byKey(const ValueKey<String>('drawer-home-blur')),
+          )
+          .enabled,
+      isTrue,
+    );
+    final Transform scale = tester.widget<Transform>(
+      find.byKey(const ValueKey<String>('drawer-home-scale')),
+    );
+    expect(scale.transform.entry(0, 0), lessThan(0.99));
+
+    // 关闭弹窗后恢复清晰与 1.0 比例
+    await systemBack(tester);
+    await settle(tester);
+    expect(motion.progress, 0);
+    expect(
+      tester
+          .widget<ImageFiltered>(
+            find.byKey(const ValueKey<String>('drawer-home-blur')),
+          )
+          .enabled,
+      isFalse,
+    );
+  });
+
+  testWidgets('自定义本地主页背景正确渲染且可随设置生效', (WidgetTester tester) async {
+    final MemoryPhotoStore photos = MemoryPhotoStore();
+    final img.Image sample = img.Image(width: 16, height: 16);
+    img.fill(sample, color: img.ColorRgb8(210, 175, 145));
+    final String bgPath = (await photos.commit(<PendingPhoto>[
+      PendingPhoto(
+        sourceName: 'wall.jpg',
+        bytes: Uint8List.fromList(img.encodeJpg(sample)),
+      ),
+    ])).single;
+    final MemoryAppSettingsRepository settingsRepo =
+        MemoryAppSettingsRepository()
+          ..value = AppSettings(
+            homeBackgroundPath: bgPath,
+            homeBackgroundDim: 0.25,
+          );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          photoStoreProvider.overrideWithValue(photos),
+          reminderClockProvider.overrideWithValue(DateTime.now()),
+          appSettingsRepositoryProvider.overrideWithValue(settingsRepo),
+        ],
+        child: const CatApp(),
+      ),
+    );
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    expect(
+      find.byKey(const ValueKey<String>('home-custom-background')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('home-custom-background-scrim')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Windows 端显示顶部刷新按钮并执行双向同步，Android 下拉刷新自动同步', (
+    WidgetTester tester,
+  ) async {
+    Future<void> drainAsyncAndFrames(
+      Future<void> future, {
+      int maxSteps = 20,
+    }) async {
+      bool done = false;
+      Object? caught;
+      unawaited(
+        future.then<void>(
+          (_) => done = true,
+          onError: (Object error) {
+            caught = error;
+            done = true;
+          },
+        ),
+      );
+      for (int i = 0; i < maxSteps && !done; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      if (caught != null) {
+        Error.throwWithStackTrace(caught!, StackTrace.current);
+      }
+      expect(done, isTrue, reason: '异步刷新未在预期时间内完成');
+    }
+
+    final FakeCloudGateway gateway = FakeCloudGateway(
+      initialUser: const AuthUserSummary(id: 'u1', email: 'u1@example.com'),
+    );
+    addTearDown(gateway.close);
+
+    // 1. Windows 端：显示刷新按钮并触发完整同步
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            cloudGatewayProvider.overrideWithValue(gateway),
+            reminderClockProvider.overrideWithValue(DateTime.now()),
+            appSettingsRepositoryProvider.overrideWithValue(
+              MemoryAppSettingsRepository(),
+            ),
+          ],
+          child: const CatApp(),
+        ),
+      );
+      for (int i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byKey(const ValueKey<String>('home-refresh')), findsOneWidget);
+      final int beforeWindowsPull = gateway.pullCallCount;
+      await tester.tap(find.byKey(const ValueKey<String>('home-refresh')));
+      for (
+        int i = 0;
+        i < 12 && gateway.pullCallCount <= beforeWindowsPull;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      await settle(tester);
+      expect(gateway.pullCallCount, greaterThan(beforeWindowsPull));
+      expect(gateway.lastPullCursors, isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      // 2. Android 端：不显示桌面端刷新按钮，下拉刷新自动执行完整双向同步
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            cloudGatewayProvider.overrideWithValue(gateway),
+            reminderClockProvider.overrideWithValue(DateTime.now()),
+            appSettingsRepositoryProvider.overrideWithValue(
+              MemoryAppSettingsRepository(),
+            ),
+          ],
+          child: const CatApp(),
+        ),
+      );
+      for (int i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byKey(const ValueKey<String>('home-refresh')), findsNothing);
+      final int beforeAndroidPull = gateway.pullCallCount;
+      final Future<void> refreshFuture = tester
+          .widget<CatRefreshIndicator>(find.byType(CatRefreshIndicator))
+          .onRefresh();
+      await drainAsyncAndFrames(refreshFuture);
+      await settle(tester);
+      expect(gateway.pullCallCount, greaterThan(beforeAndroidPull));
+      expect(gateway.lastPullCursors, isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('猫咪编辑页日期选择器在中文环境下显示中文月份与星期', (
+    WidgetTester tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('添加猫咪'));
+    await settle(tester);
+
+    await tester.ensureVisible(find.textContaining('生日'));
+    await tester.tap(find.textContaining('生日'));
+    await settle(tester);
+
+    expect(find.text('选择日期'), findsOneWidget);
+    expect(find.textContaining('年'), findsWidgets);
+    expect(find.text('一'), findsWidgets);
+    expect(find.textContaining('December'), findsNothing);
   });
 
   testWidgets('非编辑态单击磁贴仍即时打开记录弹窗', (WidgetTester tester) async {

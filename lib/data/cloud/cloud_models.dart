@@ -300,6 +300,7 @@ class RemoteCatRow {
     required this.createdAt,
     required this.updatedAt,
     required this.deletedAt,
+    this.avatarVersion,
   });
 
   final String id;
@@ -313,6 +314,7 @@ class RemoteCatRow {
   final bool isNeutered;
   final int? adoptedAt;
   final int themeColorIndex;
+  final String? avatarVersion;
   final int createdAt;
   final int updatedAt;
   final int? deletedAt;
@@ -330,6 +332,7 @@ class RemoteCatRow {
     adoptedAt: (json['adopted_at'] as num?)?.toInt(),
     themeColorIndex: ((json['theme_color_index'] as num?)?.toInt() ?? 0)
         .clamp(0, 5),
+    avatarVersion: json['avatar_version'] as String?,
     createdAt: (json['created_at'] as num).toInt(),
     updatedAt: (json['updated_at'] as num).toInt(),
     deletedAt: (json['deleted_at'] as num?)?.toInt(),

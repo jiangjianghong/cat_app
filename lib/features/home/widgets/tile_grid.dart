@@ -705,7 +705,7 @@ class _EmptyGrid extends StatelessWidget {
       height: kTileHeight,
       child: Center(
         child: Text(
-          '还没有磁贴 · 从下面抽屉添加',
+          '还没有磁贴 · 点击下方添加记录',
           style: TextStyle(fontSize: 14, color: palette.textSecondary),
         ),
       ),
