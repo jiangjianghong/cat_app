@@ -55,20 +55,15 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
-include(CheckIncludeFileCXX)
-check_include_file_cxx("atlbase.h" HAS_ATLBASE_H)
-if(HAS_ATLBASE_H)
-  include(flutter/generated_plugins.cmake)
-else()
-  # Windows uses in-app reminders only (LocalReminderNotificationGateway.supported == false).
-  # Skip flutter_local_notifications_windows when Visual Studio ATL headers are not installed.
-  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/flutter/generated_plugins.cmake" _GENERATED_PLUGINS)
-  string(REPLACE "  flutter_local_notifications_windows\r\n" "" _GENERATED_PLUGINS "${_GENERATED_PLUGINS}")
-  string(REPLACE "  flutter_local_notifications_windows\n" "" _GENERATED_PLUGINS "${_GENERATED_PLUGINS}")
-  set(_FILTERED_PLUGINS_CMAKE "${CMAKE_CURRENT_BINARY_DIR}/generated_plugins_filtered.cmake")
-  file(WRITE "${_FILTERED_PLUGINS_CMAKE}" "${_GENERATED_PLUGINS}")
-  include("${_FILTERED_PLUGINS_CMAKE}")
-endif()
+# Windows uses in-app reminders only (LocalReminderNotificationGateway.supported == false).
+# Always skip flutter_local_notifications_windows to avoid bundling an unused DLL,
+# missing ATL headers locally, and MSVC 14.52+ STL1011 errors (<experimental/coroutine>).
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/flutter/generated_plugins.cmake" _GENERATED_PLUGINS)
+string(REPLACE "  flutter_local_notifications_windows\r\n" "" _GENERATED_PLUGINS "${_GENERATED_PLUGINS}")
+string(REPLACE "  flutter_local_notifications_windows\n" "" _GENERATED_PLUGINS "${_GENERATED_PLUGINS}")
+set(_FILTERED_PLUGINS_CMAKE "${CMAKE_CURRENT_BINARY_DIR}/generated_plugins_filtered.cmake")
+file(WRITE "${_FILTERED_PLUGINS_CMAKE}" "${_GENERATED_PLUGINS}")
+include("${_FILTERED_PLUGINS_CMAKE}")
 
 
 # === Installation ===
