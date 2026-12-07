@@ -124,7 +124,7 @@ void main() {
     expect(tester.getSize(find.byType(CatSwitcher)).height, greaterThan(72));
   });
 
-  testWidgets('切猫头像在转场中移向中心，完成后恢复且可快速再次切换', (tester) async {
+  testWidgets('切猫头像原地平滑缩放反馈，不向中心弹跳且可快速再次切换', (tester) async {
     final container = await pumpSwitcher(tester, [
       cat('one', '咕噜'),
       cat('two', '黑炭'),
@@ -132,23 +132,23 @@ void main() {
     final before = tester.getCenter(find.bySemanticsLabel('切换到黑炭'));
     await tester.tap(find.bySemanticsLabel('切换到黑炭'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 130));
     final during = tester.getCenter(find.bySemanticsLabel('查看黑炭档案'));
-    final center = tester.getCenter(find.byType(CatSwitcher));
     expect(
-      (during.dx - center.dx).abs(),
-      lessThan(2),
-      reason:
-          'before $before during $during center $center; '
-          '${tester.widget<Transform>(find.byKey(const ValueKey('cat-focus-two'))).transform}',
+      (during.dx - before.dx).abs(),
+      lessThan(1),
+      reason: '头像应在原位过渡，不应横向弹向屏幕中心 (before=$before during=$during)',
     );
-    expect(during.dx, greaterThan(before.dx));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(tester.getCenter(find.bySemanticsLabel('查看黑炭档案')).dx, before.dx);
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(
+      (tester.getCenter(find.bySemanticsLabel('查看黑炭档案')).dx - before.dx)
+          .abs(),
+      lessThan(1),
+    );
     await tester.tap(find.bySemanticsLabel('切换到咕噜'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.bySemanticsLabel('切换到黑炭'));
-    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(container.read(selectedCatIdProvider), 'two');
     expect(tester.takeException(), isNull);
   });

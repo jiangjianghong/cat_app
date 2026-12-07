@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'cloud/cloud_providers.dart';
+import 'cloud/sync_engine.dart';
 import 'db/database.dart';
 import 'db/web_database_options.dart';
 import 'models/record_type.dart';
@@ -34,18 +36,36 @@ final Provider<AppDatabase> databaseProvider = Provider<AppDatabase>((Ref ref) {
 });
 
 final Provider<CatRepository> catRepositoryProvider = Provider<CatRepository>(
-  (Ref ref) => CatRepository(ref.watch(databaseProvider)),
+  (Ref ref) {
+    final SyncEngine sync = ref.watch(syncEngineProvider);
+    return CatRepository(
+      ref.watch(databaseProvider),
+      shouldQueueSync: () => sync.isSignedIn,
+      onMutationQueued: sync.schedulePush,
+    );
+  },
 );
 
 final Provider<RecordRepository> recordRepositoryProvider =
-    Provider<RecordRepository>(
-      (Ref ref) => RecordRepository(ref.watch(databaseProvider)),
-    );
+    Provider<RecordRepository>((Ref ref) {
+      final SyncEngine sync = ref.watch(syncEngineProvider);
+      return RecordRepository(
+        ref.watch(databaseProvider),
+        currentUserId: () => sync.currentUserId,
+        shouldQueueSync: () => sync.isSignedIn,
+        onMutationQueued: sync.schedulePush,
+      );
+    });
 
 final Provider<ReminderRepository> reminderRepositoryProvider =
-    Provider<ReminderRepository>(
-      (Ref ref) => ReminderRepository(ref.watch(databaseProvider)),
-    );
+    Provider<ReminderRepository>((Ref ref) {
+      final SyncEngine sync = ref.watch(syncEngineProvider);
+      return ReminderRepository(
+        ref.watch(databaseProvider),
+        shouldQueueSync: () => sync.isSignedIn,
+        onMutationQueued: sync.schedulePush,
+      );
+    });
 
 final Provider<TileRepository> tileRepositoryProvider =
     Provider<TileRepository>(

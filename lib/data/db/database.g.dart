@@ -895,6 +895,17 @@ class $RecordsTable extends Records with TableInfo<$RecordsTable, CatRecord> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _createdByMeta = const VerificationMeta(
+    'createdBy',
+  );
+  @override
+  late final GeneratedColumn<String> createdBy = GeneratedColumn<String>(
+    'created_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     createdAt,
@@ -908,6 +919,7 @@ class $RecordsTable extends Records with TableInfo<$RecordsTable, CatRecord> {
     textValue,
     extraJson,
     photoPaths,
+    createdBy,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -996,6 +1008,12 @@ class $RecordsTable extends Records with TableInfo<$RecordsTable, CatRecord> {
         photoPaths.isAcceptableOrUnknown(data['photo_paths']!, _photoPathsMeta),
       );
     }
+    if (data.containsKey('created_by')) {
+      context.handle(
+        _createdByMeta,
+        createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
+      );
+    }
     return context;
   }
 
@@ -1049,6 +1067,10 @@ class $RecordsTable extends Records with TableInfo<$RecordsTable, CatRecord> {
         DriftSqlType.string,
         data['${effectivePrefix}photo_paths'],
       ),
+      createdBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_by'],
+      ),
     );
   }
 
@@ -1083,8 +1105,11 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
   /// 类型特有字段，如 `{"vaccineKind":"猫三联"}`。
   final String? extraJson;
 
-  /// JSON 数组字符串，元素为相对路径。
+  /// JSON 数组字符串，元素为相对路径（仅存本机，不随云同步）。
   final String? photoPaths;
+
+  /// 云同步录入人 user_id（UUID）；游客模式或旧数据为 null。
+  final String? createdBy;
   const CatRecord({
     required this.createdAt,
     required this.updatedAt,
@@ -1097,6 +1122,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
     this.textValue,
     this.extraJson,
     this.photoPaths,
+    this.createdBy,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1121,6 +1147,9 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
     }
     if (!nullToAbsent || photoPaths != null) {
       map['photo_paths'] = Variable<String>(photoPaths);
+    }
+    if (!nullToAbsent || createdBy != null) {
+      map['created_by'] = Variable<String>(createdBy);
     }
     return map;
   }
@@ -1148,6 +1177,9 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
       photoPaths: photoPaths == null && nullToAbsent
           ? const Value.absent()
           : Value(photoPaths),
+      createdBy: createdBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(createdBy),
     );
   }
 
@@ -1168,6 +1200,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
       textValue: serializer.fromJson<String?>(json['textValue']),
       extraJson: serializer.fromJson<String?>(json['extraJson']),
       photoPaths: serializer.fromJson<String?>(json['photoPaths']),
+      createdBy: serializer.fromJson<String?>(json['createdBy']),
     );
   }
   @override
@@ -1185,6 +1218,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
       'textValue': serializer.toJson<String?>(textValue),
       'extraJson': serializer.toJson<String?>(extraJson),
       'photoPaths': serializer.toJson<String?>(photoPaths),
+      'createdBy': serializer.toJson<String?>(createdBy),
     };
   }
 
@@ -1200,6 +1234,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
     Value<String?> textValue = const Value.absent(),
     Value<String?> extraJson = const Value.absent(),
     Value<String?> photoPaths = const Value.absent(),
+    Value<String?> createdBy = const Value.absent(),
   }) => CatRecord(
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -1212,6 +1247,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
     textValue: textValue.present ? textValue.value : this.textValue,
     extraJson: extraJson.present ? extraJson.value : this.extraJson,
     photoPaths: photoPaths.present ? photoPaths.value : this.photoPaths,
+    createdBy: createdBy.present ? createdBy.value : this.createdBy,
   );
   CatRecord copyWithCompanion(RecordsCompanion data) {
     return CatRecord(
@@ -1230,6 +1266,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
       photoPaths: data.photoPaths.present
           ? data.photoPaths.value
           : this.photoPaths,
+      createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
     );
   }
 
@@ -1246,7 +1283,8 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
           ..write('numValue: $numValue, ')
           ..write('textValue: $textValue, ')
           ..write('extraJson: $extraJson, ')
-          ..write('photoPaths: $photoPaths')
+          ..write('photoPaths: $photoPaths, ')
+          ..write('createdBy: $createdBy')
           ..write(')'))
         .toString();
   }
@@ -1264,6 +1302,7 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
     textValue,
     extraJson,
     photoPaths,
+    createdBy,
   );
   @override
   bool operator ==(Object other) =>
@@ -1279,7 +1318,8 @@ class CatRecord extends DataClass implements Insertable<CatRecord> {
           other.numValue == this.numValue &&
           other.textValue == this.textValue &&
           other.extraJson == this.extraJson &&
-          other.photoPaths == this.photoPaths);
+          other.photoPaths == this.photoPaths &&
+          other.createdBy == this.createdBy);
 }
 
 class RecordsCompanion extends UpdateCompanion<CatRecord> {
@@ -1294,6 +1334,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
   final Value<String?> textValue;
   final Value<String?> extraJson;
   final Value<String?> photoPaths;
+  final Value<String?> createdBy;
   final Value<int> rowid;
   const RecordsCompanion({
     this.createdAt = const Value.absent(),
@@ -1307,6 +1348,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
     this.textValue = const Value.absent(),
     this.extraJson = const Value.absent(),
     this.photoPaths = const Value.absent(),
+    this.createdBy = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   RecordsCompanion.insert({
@@ -1321,6 +1363,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
     this.textValue = const Value.absent(),
     this.extraJson = const Value.absent(),
     this.photoPaths = const Value.absent(),
+    this.createdBy = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : createdAt = Value(createdAt),
        updatedAt = Value(updatedAt),
@@ -1340,6 +1383,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
     Expression<String>? textValue,
     Expression<String>? extraJson,
     Expression<String>? photoPaths,
+    Expression<String>? createdBy,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1354,6 +1398,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
       if (textValue != null) 'text_value': textValue,
       if (extraJson != null) 'extra_json': extraJson,
       if (photoPaths != null) 'photo_paths': photoPaths,
+      if (createdBy != null) 'created_by': createdBy,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1370,6 +1415,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
     Value<String?>? textValue,
     Value<String?>? extraJson,
     Value<String?>? photoPaths,
+    Value<String?>? createdBy,
     Value<int>? rowid,
   }) {
     return RecordsCompanion(
@@ -1384,6 +1430,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
       textValue: textValue ?? this.textValue,
       extraJson: extraJson ?? this.extraJson,
       photoPaths: photoPaths ?? this.photoPaths,
+      createdBy: createdBy ?? this.createdBy,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1424,6 +1471,9 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
     if (photoPaths.present) {
       map['photo_paths'] = Variable<String>(photoPaths.value);
     }
+    if (createdBy.present) {
+      map['created_by'] = Variable<String>(createdBy.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1444,6 +1494,7 @@ class RecordsCompanion extends UpdateCompanion<CatRecord> {
           ..write('textValue: $textValue, ')
           ..write('extraJson: $extraJson, ')
           ..write('photoPaths: $photoPaths, ')
+          ..write('createdBy: $createdBy, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2547,6 +2598,1485 @@ class ReminderRulesCompanion extends UpdateCompanion<ReminderRule> {
   }
 }
 
+class $SyncOutboxTable extends SyncOutbox
+    with TableInfo<$SyncOutboxTable, SyncOutboxData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SyncOutboxTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _entityTypeMeta = const VerificationMeta(
+    'entityType',
+  );
+  @override
+  late final GeneratedColumn<String> entityType = GeneratedColumn<String>(
+    'entity_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entityIdMeta = const VerificationMeta(
+    'entityId',
+  );
+  @override
+  late final GeneratedColumn<String> entityId = GeneratedColumn<String>(
+    'entity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _queuedAtMeta = const VerificationMeta(
+    'queuedAt',
+  );
+  @override
+  late final GeneratedColumn<int> queuedAt = GeneratedColumn<int>(
+    'queued_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _retryCountMeta = const VerificationMeta(
+    'retryCount',
+  );
+  @override
+  late final GeneratedColumn<int> retryCount = GeneratedColumn<int>(
+    'retry_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    entityType,
+    entityId,
+    queuedAt,
+    retryCount,
+    lastError,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'sync_outbox';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SyncOutboxData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('entity_type')) {
+      context.handle(
+        _entityTypeMeta,
+        entityType.isAcceptableOrUnknown(data['entity_type']!, _entityTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityTypeMeta);
+    }
+    if (data.containsKey('entity_id')) {
+      context.handle(
+        _entityIdMeta,
+        entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityIdMeta);
+    }
+    if (data.containsKey('queued_at')) {
+      context.handle(
+        _queuedAtMeta,
+        queuedAt.isAcceptableOrUnknown(data['queued_at']!, _queuedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_queuedAtMeta);
+    }
+    if (data.containsKey('retry_count')) {
+      context.handle(
+        _retryCountMeta,
+        retryCount.isAcceptableOrUnknown(data['retry_count']!, _retryCountMeta),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {entityType, entityId};
+  @override
+  SyncOutboxData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SyncOutboxData(
+      entityType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_type'],
+      )!,
+      entityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_id'],
+      )!,
+      queuedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}queued_at'],
+      )!,
+      retryCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retry_count'],
+      )!,
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+    );
+  }
+
+  @override
+  $SyncOutboxTable createAlias(String alias) {
+    return $SyncOutboxTable(attachedDatabase, alias);
+  }
+}
+
+class SyncOutboxData extends DataClass implements Insertable<SyncOutboxData> {
+  /// 'cat' | 'record' | 'reminder_rule'
+  final String entityType;
+  final String entityId;
+  final int queuedAt;
+  final int retryCount;
+  final String? lastError;
+  const SyncOutboxData({
+    required this.entityType,
+    required this.entityId,
+    required this.queuedAt,
+    required this.retryCount,
+    this.lastError,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['entity_type'] = Variable<String>(entityType);
+    map['entity_id'] = Variable<String>(entityId);
+    map['queued_at'] = Variable<int>(queuedAt);
+    map['retry_count'] = Variable<int>(retryCount);
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    return map;
+  }
+
+  SyncOutboxCompanion toCompanion(bool nullToAbsent) {
+    return SyncOutboxCompanion(
+      entityType: Value(entityType),
+      entityId: Value(entityId),
+      queuedAt: Value(queuedAt),
+      retryCount: Value(retryCount),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+    );
+  }
+
+  factory SyncOutboxData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SyncOutboxData(
+      entityType: serializer.fromJson<String>(json['entityType']),
+      entityId: serializer.fromJson<String>(json['entityId']),
+      queuedAt: serializer.fromJson<int>(json['queuedAt']),
+      retryCount: serializer.fromJson<int>(json['retryCount']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'entityType': serializer.toJson<String>(entityType),
+      'entityId': serializer.toJson<String>(entityId),
+      'queuedAt': serializer.toJson<int>(queuedAt),
+      'retryCount': serializer.toJson<int>(retryCount),
+      'lastError': serializer.toJson<String?>(lastError),
+    };
+  }
+
+  SyncOutboxData copyWith({
+    String? entityType,
+    String? entityId,
+    int? queuedAt,
+    int? retryCount,
+    Value<String?> lastError = const Value.absent(),
+  }) => SyncOutboxData(
+    entityType: entityType ?? this.entityType,
+    entityId: entityId ?? this.entityId,
+    queuedAt: queuedAt ?? this.queuedAt,
+    retryCount: retryCount ?? this.retryCount,
+    lastError: lastError.present ? lastError.value : this.lastError,
+  );
+  SyncOutboxData copyWithCompanion(SyncOutboxCompanion data) {
+    return SyncOutboxData(
+      entityType: data.entityType.present
+          ? data.entityType.value
+          : this.entityType,
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      queuedAt: data.queuedAt.present ? data.queuedAt.value : this.queuedAt,
+      retryCount: data.retryCount.present
+          ? data.retryCount.value
+          : this.retryCount,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncOutboxData(')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('queuedAt: $queuedAt, ')
+          ..write('retryCount: $retryCount, ')
+          ..write('lastError: $lastError')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(entityType, entityId, queuedAt, retryCount, lastError);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SyncOutboxData &&
+          other.entityType == this.entityType &&
+          other.entityId == this.entityId &&
+          other.queuedAt == this.queuedAt &&
+          other.retryCount == this.retryCount &&
+          other.lastError == this.lastError);
+}
+
+class SyncOutboxCompanion extends UpdateCompanion<SyncOutboxData> {
+  final Value<String> entityType;
+  final Value<String> entityId;
+  final Value<int> queuedAt;
+  final Value<int> retryCount;
+  final Value<String?> lastError;
+  final Value<int> rowid;
+  const SyncOutboxCompanion({
+    this.entityType = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.queuedAt = const Value.absent(),
+    this.retryCount = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SyncOutboxCompanion.insert({
+    required String entityType,
+    required String entityId,
+    required int queuedAt,
+    this.retryCount = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : entityType = Value(entityType),
+       entityId = Value(entityId),
+       queuedAt = Value(queuedAt);
+  static Insertable<SyncOutboxData> custom({
+    Expression<String>? entityType,
+    Expression<String>? entityId,
+    Expression<int>? queuedAt,
+    Expression<int>? retryCount,
+    Expression<String>? lastError,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (entityType != null) 'entity_type': entityType,
+      if (entityId != null) 'entity_id': entityId,
+      if (queuedAt != null) 'queued_at': queuedAt,
+      if (retryCount != null) 'retry_count': retryCount,
+      if (lastError != null) 'last_error': lastError,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SyncOutboxCompanion copyWith({
+    Value<String>? entityType,
+    Value<String>? entityId,
+    Value<int>? queuedAt,
+    Value<int>? retryCount,
+    Value<String?>? lastError,
+    Value<int>? rowid,
+  }) {
+    return SyncOutboxCompanion(
+      entityType: entityType ?? this.entityType,
+      entityId: entityId ?? this.entityId,
+      queuedAt: queuedAt ?? this.queuedAt,
+      retryCount: retryCount ?? this.retryCount,
+      lastError: lastError ?? this.lastError,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (entityType.present) {
+      map['entity_type'] = Variable<String>(entityType.value);
+    }
+    if (entityId.present) {
+      map['entity_id'] = Variable<String>(entityId.value);
+    }
+    if (queuedAt.present) {
+      map['queued_at'] = Variable<int>(queuedAt.value);
+    }
+    if (retryCount.present) {
+      map['retry_count'] = Variable<int>(retryCount.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncOutboxCompanion(')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('queuedAt: $queuedAt, ')
+          ..write('retryCount: $retryCount, ')
+          ..write('lastError: $lastError, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CatCloudMetaTable extends CatCloudMeta
+    with TableInfo<$CatCloudMetaTable, CatCloudMetaData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CatCloudMetaTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _catIdMeta = const VerificationMeta('catId');
+  @override
+  late final GeneratedColumn<String> catId = GeneratedColumn<String>(
+    'cat_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _shareCodeMeta = const VerificationMeta(
+    'shareCode',
+  );
+  @override
+  late final GeneratedColumn<String> shareCode = GeneratedColumn<String>(
+    'share_code',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _myRoleMeta = const VerificationMeta('myRole');
+  @override
+  late final GeneratedColumn<String> myRole = GeneratedColumn<String>(
+    'my_role',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastCursorMeta = const VerificationMeta(
+    'lastCursor',
+  );
+  @override
+  late final GeneratedColumn<String> lastCursor = GeneratedColumn<String>(
+    'last_cursor',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncedToCloudMeta = const VerificationMeta(
+    'syncedToCloud',
+  );
+  @override
+  late final GeneratedColumn<bool> syncedToCloud = GeneratedColumn<bool>(
+    'synced_to_cloud',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced_to_cloud" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    catId,
+    shareCode,
+    ownerId,
+    myRole,
+    lastCursor,
+    syncedToCloud,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cat_cloud_meta';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CatCloudMetaData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('cat_id')) {
+      context.handle(
+        _catIdMeta,
+        catId.isAcceptableOrUnknown(data['cat_id']!, _catIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_catIdMeta);
+    }
+    if (data.containsKey('share_code')) {
+      context.handle(
+        _shareCodeMeta,
+        shareCode.isAcceptableOrUnknown(data['share_code']!, _shareCodeMeta),
+      );
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('my_role')) {
+      context.handle(
+        _myRoleMeta,
+        myRole.isAcceptableOrUnknown(data['my_role']!, _myRoleMeta),
+      );
+    }
+    if (data.containsKey('last_cursor')) {
+      context.handle(
+        _lastCursorMeta,
+        lastCursor.isAcceptableOrUnknown(data['last_cursor']!, _lastCursorMeta),
+      );
+    }
+    if (data.containsKey('synced_to_cloud')) {
+      context.handle(
+        _syncedToCloudMeta,
+        syncedToCloud.isAcceptableOrUnknown(
+          data['synced_to_cloud']!,
+          _syncedToCloudMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {catId};
+  @override
+  CatCloudMetaData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CatCloudMetaData(
+      catId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cat_id'],
+      )!,
+      shareCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}share_code'],
+      ),
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      ),
+      myRole: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}my_role'],
+      ),
+      lastCursor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_cursor'],
+      ),
+      syncedToCloud: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced_to_cloud'],
+      )!,
+    );
+  }
+
+  @override
+  $CatCloudMetaTable createAlias(String alias) {
+    return $CatCloudMetaTable(attachedDatabase, alias);
+  }
+}
+
+class CatCloudMetaData extends DataClass
+    implements Insertable<CatCloudMetaData> {
+  final String catId;
+  final String? shareCode;
+  final String? ownerId;
+
+  /// 'owner' | 'admin'
+  final String? myRole;
+
+  /// 上次增量拉取成功的服务端 ISO-8601 时间戳（按猫独立，确保新加入的猫全量回补）。
+  final String? lastCursor;
+  final bool syncedToCloud;
+  const CatCloudMetaData({
+    required this.catId,
+    this.shareCode,
+    this.ownerId,
+    this.myRole,
+    this.lastCursor,
+    required this.syncedToCloud,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['cat_id'] = Variable<String>(catId);
+    if (!nullToAbsent || shareCode != null) {
+      map['share_code'] = Variable<String>(shareCode);
+    }
+    if (!nullToAbsent || ownerId != null) {
+      map['owner_id'] = Variable<String>(ownerId);
+    }
+    if (!nullToAbsent || myRole != null) {
+      map['my_role'] = Variable<String>(myRole);
+    }
+    if (!nullToAbsent || lastCursor != null) {
+      map['last_cursor'] = Variable<String>(lastCursor);
+    }
+    map['synced_to_cloud'] = Variable<bool>(syncedToCloud);
+    return map;
+  }
+
+  CatCloudMetaCompanion toCompanion(bool nullToAbsent) {
+    return CatCloudMetaCompanion(
+      catId: Value(catId),
+      shareCode: shareCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(shareCode),
+      ownerId: ownerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerId),
+      myRole: myRole == null && nullToAbsent
+          ? const Value.absent()
+          : Value(myRole),
+      lastCursor: lastCursor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastCursor),
+      syncedToCloud: Value(syncedToCloud),
+    );
+  }
+
+  factory CatCloudMetaData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CatCloudMetaData(
+      catId: serializer.fromJson<String>(json['catId']),
+      shareCode: serializer.fromJson<String?>(json['shareCode']),
+      ownerId: serializer.fromJson<String?>(json['ownerId']),
+      myRole: serializer.fromJson<String?>(json['myRole']),
+      lastCursor: serializer.fromJson<String?>(json['lastCursor']),
+      syncedToCloud: serializer.fromJson<bool>(json['syncedToCloud']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'catId': serializer.toJson<String>(catId),
+      'shareCode': serializer.toJson<String?>(shareCode),
+      'ownerId': serializer.toJson<String?>(ownerId),
+      'myRole': serializer.toJson<String?>(myRole),
+      'lastCursor': serializer.toJson<String?>(lastCursor),
+      'syncedToCloud': serializer.toJson<bool>(syncedToCloud),
+    };
+  }
+
+  CatCloudMetaData copyWith({
+    String? catId,
+    Value<String?> shareCode = const Value.absent(),
+    Value<String?> ownerId = const Value.absent(),
+    Value<String?> myRole = const Value.absent(),
+    Value<String?> lastCursor = const Value.absent(),
+    bool? syncedToCloud,
+  }) => CatCloudMetaData(
+    catId: catId ?? this.catId,
+    shareCode: shareCode.present ? shareCode.value : this.shareCode,
+    ownerId: ownerId.present ? ownerId.value : this.ownerId,
+    myRole: myRole.present ? myRole.value : this.myRole,
+    lastCursor: lastCursor.present ? lastCursor.value : this.lastCursor,
+    syncedToCloud: syncedToCloud ?? this.syncedToCloud,
+  );
+  CatCloudMetaData copyWithCompanion(CatCloudMetaCompanion data) {
+    return CatCloudMetaData(
+      catId: data.catId.present ? data.catId.value : this.catId,
+      shareCode: data.shareCode.present ? data.shareCode.value : this.shareCode,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      myRole: data.myRole.present ? data.myRole.value : this.myRole,
+      lastCursor: data.lastCursor.present
+          ? data.lastCursor.value
+          : this.lastCursor,
+      syncedToCloud: data.syncedToCloud.present
+          ? data.syncedToCloud.value
+          : this.syncedToCloud,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CatCloudMetaData(')
+          ..write('catId: $catId, ')
+          ..write('shareCode: $shareCode, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('myRole: $myRole, ')
+          ..write('lastCursor: $lastCursor, ')
+          ..write('syncedToCloud: $syncedToCloud')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(catId, shareCode, ownerId, myRole, lastCursor, syncedToCloud);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CatCloudMetaData &&
+          other.catId == this.catId &&
+          other.shareCode == this.shareCode &&
+          other.ownerId == this.ownerId &&
+          other.myRole == this.myRole &&
+          other.lastCursor == this.lastCursor &&
+          other.syncedToCloud == this.syncedToCloud);
+}
+
+class CatCloudMetaCompanion extends UpdateCompanion<CatCloudMetaData> {
+  final Value<String> catId;
+  final Value<String?> shareCode;
+  final Value<String?> ownerId;
+  final Value<String?> myRole;
+  final Value<String?> lastCursor;
+  final Value<bool> syncedToCloud;
+  final Value<int> rowid;
+  const CatCloudMetaCompanion({
+    this.catId = const Value.absent(),
+    this.shareCode = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.myRole = const Value.absent(),
+    this.lastCursor = const Value.absent(),
+    this.syncedToCloud = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CatCloudMetaCompanion.insert({
+    required String catId,
+    this.shareCode = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.myRole = const Value.absent(),
+    this.lastCursor = const Value.absent(),
+    this.syncedToCloud = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : catId = Value(catId);
+  static Insertable<CatCloudMetaData> custom({
+    Expression<String>? catId,
+    Expression<String>? shareCode,
+    Expression<String>? ownerId,
+    Expression<String>? myRole,
+    Expression<String>? lastCursor,
+    Expression<bool>? syncedToCloud,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (catId != null) 'cat_id': catId,
+      if (shareCode != null) 'share_code': shareCode,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (myRole != null) 'my_role': myRole,
+      if (lastCursor != null) 'last_cursor': lastCursor,
+      if (syncedToCloud != null) 'synced_to_cloud': syncedToCloud,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CatCloudMetaCompanion copyWith({
+    Value<String>? catId,
+    Value<String?>? shareCode,
+    Value<String?>? ownerId,
+    Value<String?>? myRole,
+    Value<String?>? lastCursor,
+    Value<bool>? syncedToCloud,
+    Value<int>? rowid,
+  }) {
+    return CatCloudMetaCompanion(
+      catId: catId ?? this.catId,
+      shareCode: shareCode ?? this.shareCode,
+      ownerId: ownerId ?? this.ownerId,
+      myRole: myRole ?? this.myRole,
+      lastCursor: lastCursor ?? this.lastCursor,
+      syncedToCloud: syncedToCloud ?? this.syncedToCloud,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (catId.present) {
+      map['cat_id'] = Variable<String>(catId.value);
+    }
+    if (shareCode.present) {
+      map['share_code'] = Variable<String>(shareCode.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (myRole.present) {
+      map['my_role'] = Variable<String>(myRole.value);
+    }
+    if (lastCursor.present) {
+      map['last_cursor'] = Variable<String>(lastCursor.value);
+    }
+    if (syncedToCloud.present) {
+      map['synced_to_cloud'] = Variable<bool>(syncedToCloud.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CatCloudMetaCompanion(')
+          ..write('catId: $catId, ')
+          ..write('shareCode: $shareCode, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('myRole: $myRole, ')
+          ..write('lastCursor: $lastCursor, ')
+          ..write('syncedToCloud: $syncedToCloud, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CachedProfilesTable extends CachedProfiles
+    with TableInfo<$CachedProfilesTable, CachedProfile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedProfilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _usernameMeta = const VerificationMeta(
+    'username',
+  );
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+    'username',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _displayNameMeta = const VerificationMeta(
+    'displayName',
+  );
+  @override
+  late final GeneratedColumn<String> displayName = GeneratedColumn<String>(
+    'display_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _avatarKeyMeta = const VerificationMeta(
+    'avatarKey',
+  );
+  @override
+  late final GeneratedColumn<String> avatarKey = GeneratedColumn<String>(
+    'avatar_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cream_paw'),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    userId,
+    username,
+    displayName,
+    avatarKey,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_profiles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedProfile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('username')) {
+      context.handle(
+        _usernameMeta,
+        username.isAcceptableOrUnknown(data['username']!, _usernameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_usernameMeta);
+    }
+    if (data.containsKey('display_name')) {
+      context.handle(
+        _displayNameMeta,
+        displayName.isAcceptableOrUnknown(
+          data['display_name']!,
+          _displayNameMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_displayNameMeta);
+    }
+    if (data.containsKey('avatar_key')) {
+      context.handle(
+        _avatarKeyMeta,
+        avatarKey.isAcceptableOrUnknown(data['avatar_key']!, _avatarKeyMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId};
+  @override
+  CachedProfile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedProfile(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      username: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}username'],
+      )!,
+      displayName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}display_name'],
+      )!,
+      avatarKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}avatar_key'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedProfilesTable createAlias(String alias) {
+    return $CachedProfilesTable(attachedDatabase, alias);
+  }
+}
+
+class CachedProfile extends DataClass implements Insertable<CachedProfile> {
+  final String userId;
+  final String username;
+  final String displayName;
+  final String avatarKey;
+  final int updatedAt;
+  const CachedProfile({
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    required this.avatarKey,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<String>(userId);
+    map['username'] = Variable<String>(username);
+    map['display_name'] = Variable<String>(displayName);
+    map['avatar_key'] = Variable<String>(avatarKey);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  CachedProfilesCompanion toCompanion(bool nullToAbsent) {
+    return CachedProfilesCompanion(
+      userId: Value(userId),
+      username: Value(username),
+      displayName: Value(displayName),
+      avatarKey: Value(avatarKey),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory CachedProfile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedProfile(
+      userId: serializer.fromJson<String>(json['userId']),
+      username: serializer.fromJson<String>(json['username']),
+      displayName: serializer.fromJson<String>(json['displayName']),
+      avatarKey: serializer.fromJson<String>(json['avatarKey']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<String>(userId),
+      'username': serializer.toJson<String>(username),
+      'displayName': serializer.toJson<String>(displayName),
+      'avatarKey': serializer.toJson<String>(avatarKey),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  CachedProfile copyWith({
+    String? userId,
+    String? username,
+    String? displayName,
+    String? avatarKey,
+    int? updatedAt,
+  }) => CachedProfile(
+    userId: userId ?? this.userId,
+    username: username ?? this.username,
+    displayName: displayName ?? this.displayName,
+    avatarKey: avatarKey ?? this.avatarKey,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  CachedProfile copyWithCompanion(CachedProfilesCompanion data) {
+    return CachedProfile(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      username: data.username.present ? data.username.value : this.username,
+      displayName: data.displayName.present
+          ? data.displayName.value
+          : this.displayName,
+      avatarKey: data.avatarKey.present ? data.avatarKey.value : this.avatarKey,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedProfile(')
+          ..write('userId: $userId, ')
+          ..write('username: $username, ')
+          ..write('displayName: $displayName, ')
+          ..write('avatarKey: $avatarKey, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(userId, username, displayName, avatarKey, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedProfile &&
+          other.userId == this.userId &&
+          other.username == this.username &&
+          other.displayName == this.displayName &&
+          other.avatarKey == this.avatarKey &&
+          other.updatedAt == this.updatedAt);
+}
+
+class CachedProfilesCompanion extends UpdateCompanion<CachedProfile> {
+  final Value<String> userId;
+  final Value<String> username;
+  final Value<String> displayName;
+  final Value<String> avatarKey;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const CachedProfilesCompanion({
+    this.userId = const Value.absent(),
+    this.username = const Value.absent(),
+    this.displayName = const Value.absent(),
+    this.avatarKey = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedProfilesCompanion.insert({
+    required String userId,
+    required String username,
+    required String displayName,
+    this.avatarKey = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : userId = Value(userId),
+       username = Value(username),
+       displayName = Value(displayName),
+       updatedAt = Value(updatedAt);
+  static Insertable<CachedProfile> custom({
+    Expression<String>? userId,
+    Expression<String>? username,
+    Expression<String>? displayName,
+    Expression<String>? avatarKey,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (username != null) 'username': username,
+      if (displayName != null) 'display_name': displayName,
+      if (avatarKey != null) 'avatar_key': avatarKey,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedProfilesCompanion copyWith({
+    Value<String>? userId,
+    Value<String>? username,
+    Value<String>? displayName,
+    Value<String>? avatarKey,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return CachedProfilesCompanion(
+      userId: userId ?? this.userId,
+      username: username ?? this.username,
+      displayName: displayName ?? this.displayName,
+      avatarKey: avatarKey ?? this.avatarKey,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (displayName.present) {
+      map['display_name'] = Variable<String>(displayName.value);
+    }
+    if (avatarKey.present) {
+      map['avatar_key'] = Variable<String>(avatarKey.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedProfilesCompanion(')
+          ..write('userId: $userId, ')
+          ..write('username: $username, ')
+          ..write('displayName: $displayName, ')
+          ..write('avatarKey: $avatarKey, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CatMembersCacheTable extends CatMembersCache
+    with TableInfo<$CatMembersCacheTable, CatMembersCacheData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CatMembersCacheTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _catIdMeta = const VerificationMeta('catId');
+  @override
+  late final GeneratedColumn<String> catId = GeneratedColumn<String>(
+    'cat_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _roleMeta = const VerificationMeta('role');
+  @override
+  late final GeneratedColumn<String> role = GeneratedColumn<String>(
+    'role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _joinedAtMeta = const VerificationMeta(
+    'joinedAt',
+  );
+  @override
+  late final GeneratedColumn<int> joinedAt = GeneratedColumn<int>(
+    'joined_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [catId, userId, role, joinedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cat_members_cache';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CatMembersCacheData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('cat_id')) {
+      context.handle(
+        _catIdMeta,
+        catId.isAcceptableOrUnknown(data['cat_id']!, _catIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_catIdMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('role')) {
+      context.handle(
+        _roleMeta,
+        role.isAcceptableOrUnknown(data['role']!, _roleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_roleMeta);
+    }
+    if (data.containsKey('joined_at')) {
+      context.handle(
+        _joinedAtMeta,
+        joinedAt.isAcceptableOrUnknown(data['joined_at']!, _joinedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_joinedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {catId, userId};
+  @override
+  CatMembersCacheData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CatMembersCacheData(
+      catId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cat_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      role: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}role'],
+      )!,
+      joinedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}joined_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CatMembersCacheTable createAlias(String alias) {
+    return $CatMembersCacheTable(attachedDatabase, alias);
+  }
+}
+
+class CatMembersCacheData extends DataClass
+    implements Insertable<CatMembersCacheData> {
+  final String catId;
+  final String userId;
+  final String role;
+  final int joinedAt;
+  const CatMembersCacheData({
+    required this.catId,
+    required this.userId,
+    required this.role,
+    required this.joinedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['cat_id'] = Variable<String>(catId);
+    map['user_id'] = Variable<String>(userId);
+    map['role'] = Variable<String>(role);
+    map['joined_at'] = Variable<int>(joinedAt);
+    return map;
+  }
+
+  CatMembersCacheCompanion toCompanion(bool nullToAbsent) {
+    return CatMembersCacheCompanion(
+      catId: Value(catId),
+      userId: Value(userId),
+      role: Value(role),
+      joinedAt: Value(joinedAt),
+    );
+  }
+
+  factory CatMembersCacheData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CatMembersCacheData(
+      catId: serializer.fromJson<String>(json['catId']),
+      userId: serializer.fromJson<String>(json['userId']),
+      role: serializer.fromJson<String>(json['role']),
+      joinedAt: serializer.fromJson<int>(json['joinedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'catId': serializer.toJson<String>(catId),
+      'userId': serializer.toJson<String>(userId),
+      'role': serializer.toJson<String>(role),
+      'joinedAt': serializer.toJson<int>(joinedAt),
+    };
+  }
+
+  CatMembersCacheData copyWith({
+    String? catId,
+    String? userId,
+    String? role,
+    int? joinedAt,
+  }) => CatMembersCacheData(
+    catId: catId ?? this.catId,
+    userId: userId ?? this.userId,
+    role: role ?? this.role,
+    joinedAt: joinedAt ?? this.joinedAt,
+  );
+  CatMembersCacheData copyWithCompanion(CatMembersCacheCompanion data) {
+    return CatMembersCacheData(
+      catId: data.catId.present ? data.catId.value : this.catId,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      role: data.role.present ? data.role.value : this.role,
+      joinedAt: data.joinedAt.present ? data.joinedAt.value : this.joinedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CatMembersCacheData(')
+          ..write('catId: $catId, ')
+          ..write('userId: $userId, ')
+          ..write('role: $role, ')
+          ..write('joinedAt: $joinedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(catId, userId, role, joinedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CatMembersCacheData &&
+          other.catId == this.catId &&
+          other.userId == this.userId &&
+          other.role == this.role &&
+          other.joinedAt == this.joinedAt);
+}
+
+class CatMembersCacheCompanion extends UpdateCompanion<CatMembersCacheData> {
+  final Value<String> catId;
+  final Value<String> userId;
+  final Value<String> role;
+  final Value<int> joinedAt;
+  final Value<int> rowid;
+  const CatMembersCacheCompanion({
+    this.catId = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.role = const Value.absent(),
+    this.joinedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CatMembersCacheCompanion.insert({
+    required String catId,
+    required String userId,
+    required String role,
+    required int joinedAt,
+    this.rowid = const Value.absent(),
+  }) : catId = Value(catId),
+       userId = Value(userId),
+       role = Value(role),
+       joinedAt = Value(joinedAt);
+  static Insertable<CatMembersCacheData> custom({
+    Expression<String>? catId,
+    Expression<String>? userId,
+    Expression<String>? role,
+    Expression<int>? joinedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (catId != null) 'cat_id': catId,
+      if (userId != null) 'user_id': userId,
+      if (role != null) 'role': role,
+      if (joinedAt != null) 'joined_at': joinedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CatMembersCacheCompanion copyWith({
+    Value<String>? catId,
+    Value<String>? userId,
+    Value<String>? role,
+    Value<int>? joinedAt,
+    Value<int>? rowid,
+  }) {
+    return CatMembersCacheCompanion(
+      catId: catId ?? this.catId,
+      userId: userId ?? this.userId,
+      role: role ?? this.role,
+      joinedAt: joinedAt ?? this.joinedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (catId.present) {
+      map['cat_id'] = Variable<String>(catId.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (role.present) {
+      map['role'] = Variable<String>(role.value);
+    }
+    if (joinedAt.present) {
+      map['joined_at'] = Variable<int>(joinedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CatMembersCacheCompanion(')
+          ..write('catId: $catId, ')
+          ..write('userId: $userId, ')
+          ..write('role: $role, ')
+          ..write('joinedAt: $joinedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2554,6 +4084,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $RecordsTable records = $RecordsTable(this);
   late final $TilesTable tiles = $TilesTable(this);
   late final $ReminderRulesTable reminderRules = $ReminderRulesTable(this);
+  late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
+  late final $CatCloudMetaTable catCloudMeta = $CatCloudMetaTable(this);
+  late final $CachedProfilesTable cachedProfiles = $CachedProfilesTable(this);
+  late final $CatMembersCacheTable catMembersCache = $CatMembersCacheTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2563,6 +4099,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     records,
     tiles,
     reminderRules,
+    syncOutbox,
+    catCloudMeta,
+    cachedProfiles,
+    catMembersCache,
   ];
 }
 
@@ -3217,6 +4757,7 @@ typedef $$RecordsTableCreateCompanionBuilder =
       Value<String?> textValue,
       Value<String?> extraJson,
       Value<String?> photoPaths,
+      Value<String?> createdBy,
       Value<int> rowid,
     });
 typedef $$RecordsTableUpdateCompanionBuilder =
@@ -3232,6 +4773,7 @@ typedef $$RecordsTableUpdateCompanionBuilder =
       Value<String?> textValue,
       Value<String?> extraJson,
       Value<String?> photoPaths,
+      Value<String?> createdBy,
       Value<int> rowid,
     });
 
@@ -3313,6 +4855,11 @@ class $$RecordsTableFilterComposer
 
   ColumnFilters<String> get photoPaths => $composableBuilder(
     column: $table.photoPaths,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3399,6 +4946,11 @@ class $$RecordsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$CatsTableOrderingComposer get catId {
     final $$CatsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -3466,6 +5018,9 @@ class $$RecordsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get createdBy =>
+      $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
   $$CatsTableAnnotationComposer get catId {
     final $$CatsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -3529,6 +5084,7 @@ class $$RecordsTableTableManager
                 Value<String?> textValue = const Value.absent(),
                 Value<String?> extraJson = const Value.absent(),
                 Value<String?> photoPaths = const Value.absent(),
+                Value<String?> createdBy = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => RecordsCompanion(
                 createdAt: createdAt,
@@ -3542,6 +5098,7 @@ class $$RecordsTableTableManager
                 textValue: textValue,
                 extraJson: extraJson,
                 photoPaths: photoPaths,
+                createdBy: createdBy,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3557,6 +5114,7 @@ class $$RecordsTableTableManager
                 Value<String?> textValue = const Value.absent(),
                 Value<String?> extraJson = const Value.absent(),
                 Value<String?> photoPaths = const Value.absent(),
+                Value<String?> createdBy = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => RecordsCompanion.insert(
                 createdAt: createdAt,
@@ -3570,6 +5128,7 @@ class $$RecordsTableTableManager
                 textValue: textValue,
                 extraJson: extraJson,
                 photoPaths: photoPaths,
+                createdBy: createdBy,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -4416,6 +5975,828 @@ typedef $$ReminderRulesTableProcessedTableManager =
       ReminderRule,
       PrefetchHooks Function({bool catId})
     >;
+typedef $$SyncOutboxTableCreateCompanionBuilder =
+    SyncOutboxCompanion Function({
+      required String entityType,
+      required String entityId,
+      required int queuedAt,
+      Value<int> retryCount,
+      Value<String?> lastError,
+      Value<int> rowid,
+    });
+typedef $$SyncOutboxTableUpdateCompanionBuilder =
+    SyncOutboxCompanion Function({
+      Value<String> entityType,
+      Value<String> entityId,
+      Value<int> queuedAt,
+      Value<int> retryCount,
+      Value<String?> lastError,
+      Value<int> rowid,
+    });
+
+class $$SyncOutboxTableFilterComposer
+    extends Composer<_$AppDatabase, $SyncOutboxTable> {
+  $$SyncOutboxTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get queuedAt => $composableBuilder(
+    column: $table.queuedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get retryCount => $composableBuilder(
+    column: $table.retryCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SyncOutboxTableOrderingComposer
+    extends Composer<_$AppDatabase, $SyncOutboxTable> {
+  $$SyncOutboxTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get queuedAt => $composableBuilder(
+    column: $table.queuedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get retryCount => $composableBuilder(
+    column: $table.retryCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SyncOutboxTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SyncOutboxTable> {
+  $$SyncOutboxTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get entityId =>
+      $composableBuilder(column: $table.entityId, builder: (column) => column);
+
+  GeneratedColumn<int> get queuedAt =>
+      $composableBuilder(column: $table.queuedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get retryCount => $composableBuilder(
+    column: $table.retryCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+}
+
+class $$SyncOutboxTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SyncOutboxTable,
+          SyncOutboxData,
+          $$SyncOutboxTableFilterComposer,
+          $$SyncOutboxTableOrderingComposer,
+          $$SyncOutboxTableAnnotationComposer,
+          $$SyncOutboxTableCreateCompanionBuilder,
+          $$SyncOutboxTableUpdateCompanionBuilder,
+          (
+            SyncOutboxData,
+            BaseReferences<_$AppDatabase, $SyncOutboxTable, SyncOutboxData>,
+          ),
+          SyncOutboxData,
+          PrefetchHooks Function()
+        > {
+  $$SyncOutboxTableTableManager(_$AppDatabase db, $SyncOutboxTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SyncOutboxTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SyncOutboxTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SyncOutboxTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> entityType = const Value.absent(),
+                Value<String> entityId = const Value.absent(),
+                Value<int> queuedAt = const Value.absent(),
+                Value<int> retryCount = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncOutboxCompanion(
+                entityType: entityType,
+                entityId: entityId,
+                queuedAt: queuedAt,
+                retryCount: retryCount,
+                lastError: lastError,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String entityType,
+                required String entityId,
+                required int queuedAt,
+                Value<int> retryCount = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncOutboxCompanion.insert(
+                entityType: entityType,
+                entityId: entityId,
+                queuedAt: queuedAt,
+                retryCount: retryCount,
+                lastError: lastError,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SyncOutboxTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SyncOutboxTable,
+      SyncOutboxData,
+      $$SyncOutboxTableFilterComposer,
+      $$SyncOutboxTableOrderingComposer,
+      $$SyncOutboxTableAnnotationComposer,
+      $$SyncOutboxTableCreateCompanionBuilder,
+      $$SyncOutboxTableUpdateCompanionBuilder,
+      (
+        SyncOutboxData,
+        BaseReferences<_$AppDatabase, $SyncOutboxTable, SyncOutboxData>,
+      ),
+      SyncOutboxData,
+      PrefetchHooks Function()
+    >;
+typedef $$CatCloudMetaTableCreateCompanionBuilder =
+    CatCloudMetaCompanion Function({
+      required String catId,
+      Value<String?> shareCode,
+      Value<String?> ownerId,
+      Value<String?> myRole,
+      Value<String?> lastCursor,
+      Value<bool> syncedToCloud,
+      Value<int> rowid,
+    });
+typedef $$CatCloudMetaTableUpdateCompanionBuilder =
+    CatCloudMetaCompanion Function({
+      Value<String> catId,
+      Value<String?> shareCode,
+      Value<String?> ownerId,
+      Value<String?> myRole,
+      Value<String?> lastCursor,
+      Value<bool> syncedToCloud,
+      Value<int> rowid,
+    });
+
+class $$CatCloudMetaTableFilterComposer
+    extends Composer<_$AppDatabase, $CatCloudMetaTable> {
+  $$CatCloudMetaTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get catId => $composableBuilder(
+    column: $table.catId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get shareCode => $composableBuilder(
+    column: $table.shareCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get myRole => $composableBuilder(
+    column: $table.myRole,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastCursor => $composableBuilder(
+    column: $table.lastCursor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get syncedToCloud => $composableBuilder(
+    column: $table.syncedToCloud,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CatCloudMetaTableOrderingComposer
+    extends Composer<_$AppDatabase, $CatCloudMetaTable> {
+  $$CatCloudMetaTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get catId => $composableBuilder(
+    column: $table.catId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get shareCode => $composableBuilder(
+    column: $table.shareCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get myRole => $composableBuilder(
+    column: $table.myRole,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastCursor => $composableBuilder(
+    column: $table.lastCursor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get syncedToCloud => $composableBuilder(
+    column: $table.syncedToCloud,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CatCloudMetaTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CatCloudMetaTable> {
+  $$CatCloudMetaTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get catId =>
+      $composableBuilder(column: $table.catId, builder: (column) => column);
+
+  GeneratedColumn<String> get shareCode =>
+      $composableBuilder(column: $table.shareCode, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<String> get myRole =>
+      $composableBuilder(column: $table.myRole, builder: (column) => column);
+
+  GeneratedColumn<String> get lastCursor => $composableBuilder(
+    column: $table.lastCursor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get syncedToCloud => $composableBuilder(
+    column: $table.syncedToCloud,
+    builder: (column) => column,
+  );
+}
+
+class $$CatCloudMetaTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CatCloudMetaTable,
+          CatCloudMetaData,
+          $$CatCloudMetaTableFilterComposer,
+          $$CatCloudMetaTableOrderingComposer,
+          $$CatCloudMetaTableAnnotationComposer,
+          $$CatCloudMetaTableCreateCompanionBuilder,
+          $$CatCloudMetaTableUpdateCompanionBuilder,
+          (
+            CatCloudMetaData,
+            BaseReferences<_$AppDatabase, $CatCloudMetaTable, CatCloudMetaData>,
+          ),
+          CatCloudMetaData,
+          PrefetchHooks Function()
+        > {
+  $$CatCloudMetaTableTableManager(_$AppDatabase db, $CatCloudMetaTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CatCloudMetaTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CatCloudMetaTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CatCloudMetaTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> catId = const Value.absent(),
+                Value<String?> shareCode = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<String?> myRole = const Value.absent(),
+                Value<String?> lastCursor = const Value.absent(),
+                Value<bool> syncedToCloud = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CatCloudMetaCompanion(
+                catId: catId,
+                shareCode: shareCode,
+                ownerId: ownerId,
+                myRole: myRole,
+                lastCursor: lastCursor,
+                syncedToCloud: syncedToCloud,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String catId,
+                Value<String?> shareCode = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<String?> myRole = const Value.absent(),
+                Value<String?> lastCursor = const Value.absent(),
+                Value<bool> syncedToCloud = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CatCloudMetaCompanion.insert(
+                catId: catId,
+                shareCode: shareCode,
+                ownerId: ownerId,
+                myRole: myRole,
+                lastCursor: lastCursor,
+                syncedToCloud: syncedToCloud,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CatCloudMetaTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CatCloudMetaTable,
+      CatCloudMetaData,
+      $$CatCloudMetaTableFilterComposer,
+      $$CatCloudMetaTableOrderingComposer,
+      $$CatCloudMetaTableAnnotationComposer,
+      $$CatCloudMetaTableCreateCompanionBuilder,
+      $$CatCloudMetaTableUpdateCompanionBuilder,
+      (
+        CatCloudMetaData,
+        BaseReferences<_$AppDatabase, $CatCloudMetaTable, CatCloudMetaData>,
+      ),
+      CatCloudMetaData,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedProfilesTableCreateCompanionBuilder =
+    CachedProfilesCompanion Function({
+      required String userId,
+      required String username,
+      required String displayName,
+      Value<String> avatarKey,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$CachedProfilesTableUpdateCompanionBuilder =
+    CachedProfilesCompanion Function({
+      Value<String> userId,
+      Value<String> username,
+      Value<String> displayName,
+      Value<String> avatarKey,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$CachedProfilesTableFilterComposer
+    extends Composer<_$AppDatabase, $CachedProfilesTable> {
+  $$CachedProfilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get displayName => $composableBuilder(
+    column: $table.displayName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get avatarKey => $composableBuilder(
+    column: $table.avatarKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedProfilesTableOrderingComposer
+    extends Composer<_$AppDatabase, $CachedProfilesTable> {
+  $$CachedProfilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get displayName => $composableBuilder(
+    column: $table.displayName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get avatarKey => $composableBuilder(
+    column: $table.avatarKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedProfilesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CachedProfilesTable> {
+  $$CachedProfilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => column);
+
+  GeneratedColumn<String> get displayName => $composableBuilder(
+    column: $table.displayName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get avatarKey =>
+      $composableBuilder(column: $table.avatarKey, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$CachedProfilesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CachedProfilesTable,
+          CachedProfile,
+          $$CachedProfilesTableFilterComposer,
+          $$CachedProfilesTableOrderingComposer,
+          $$CachedProfilesTableAnnotationComposer,
+          $$CachedProfilesTableCreateCompanionBuilder,
+          $$CachedProfilesTableUpdateCompanionBuilder,
+          (
+            CachedProfile,
+            BaseReferences<_$AppDatabase, $CachedProfilesTable, CachedProfile>,
+          ),
+          CachedProfile,
+          PrefetchHooks Function()
+        > {
+  $$CachedProfilesTableTableManager(
+    _$AppDatabase db,
+    $CachedProfilesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedProfilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CachedProfilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CachedProfilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> userId = const Value.absent(),
+                Value<String> username = const Value.absent(),
+                Value<String> displayName = const Value.absent(),
+                Value<String> avatarKey = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedProfilesCompanion(
+                userId: userId,
+                username: username,
+                displayName: displayName,
+                avatarKey: avatarKey,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String userId,
+                required String username,
+                required String displayName,
+                Value<String> avatarKey = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedProfilesCompanion.insert(
+                userId: userId,
+                username: username,
+                displayName: displayName,
+                avatarKey: avatarKey,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedProfilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CachedProfilesTable,
+      CachedProfile,
+      $$CachedProfilesTableFilterComposer,
+      $$CachedProfilesTableOrderingComposer,
+      $$CachedProfilesTableAnnotationComposer,
+      $$CachedProfilesTableCreateCompanionBuilder,
+      $$CachedProfilesTableUpdateCompanionBuilder,
+      (
+        CachedProfile,
+        BaseReferences<_$AppDatabase, $CachedProfilesTable, CachedProfile>,
+      ),
+      CachedProfile,
+      PrefetchHooks Function()
+    >;
+typedef $$CatMembersCacheTableCreateCompanionBuilder =
+    CatMembersCacheCompanion Function({
+      required String catId,
+      required String userId,
+      required String role,
+      required int joinedAt,
+      Value<int> rowid,
+    });
+typedef $$CatMembersCacheTableUpdateCompanionBuilder =
+    CatMembersCacheCompanion Function({
+      Value<String> catId,
+      Value<String> userId,
+      Value<String> role,
+      Value<int> joinedAt,
+      Value<int> rowid,
+    });
+
+class $$CatMembersCacheTableFilterComposer
+    extends Composer<_$AppDatabase, $CatMembersCacheTable> {
+  $$CatMembersCacheTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get catId => $composableBuilder(
+    column: $table.catId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get joinedAt => $composableBuilder(
+    column: $table.joinedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CatMembersCacheTableOrderingComposer
+    extends Composer<_$AppDatabase, $CatMembersCacheTable> {
+  $$CatMembersCacheTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get catId => $composableBuilder(
+    column: $table.catId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get joinedAt => $composableBuilder(
+    column: $table.joinedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CatMembersCacheTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CatMembersCacheTable> {
+  $$CatMembersCacheTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get catId =>
+      $composableBuilder(column: $table.catId, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => column);
+
+  GeneratedColumn<int> get joinedAt =>
+      $composableBuilder(column: $table.joinedAt, builder: (column) => column);
+}
+
+class $$CatMembersCacheTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CatMembersCacheTable,
+          CatMembersCacheData,
+          $$CatMembersCacheTableFilterComposer,
+          $$CatMembersCacheTableOrderingComposer,
+          $$CatMembersCacheTableAnnotationComposer,
+          $$CatMembersCacheTableCreateCompanionBuilder,
+          $$CatMembersCacheTableUpdateCompanionBuilder,
+          (
+            CatMembersCacheData,
+            BaseReferences<
+              _$AppDatabase,
+              $CatMembersCacheTable,
+              CatMembersCacheData
+            >,
+          ),
+          CatMembersCacheData,
+          PrefetchHooks Function()
+        > {
+  $$CatMembersCacheTableTableManager(
+    _$AppDatabase db,
+    $CatMembersCacheTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CatMembersCacheTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CatMembersCacheTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CatMembersCacheTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> catId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> role = const Value.absent(),
+                Value<int> joinedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CatMembersCacheCompanion(
+                catId: catId,
+                userId: userId,
+                role: role,
+                joinedAt: joinedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String catId,
+                required String userId,
+                required String role,
+                required int joinedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => CatMembersCacheCompanion.insert(
+                catId: catId,
+                userId: userId,
+                role: role,
+                joinedAt: joinedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CatMembersCacheTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CatMembersCacheTable,
+      CatMembersCacheData,
+      $$CatMembersCacheTableFilterComposer,
+      $$CatMembersCacheTableOrderingComposer,
+      $$CatMembersCacheTableAnnotationComposer,
+      $$CatMembersCacheTableCreateCompanionBuilder,
+      $$CatMembersCacheTableUpdateCompanionBuilder,
+      (
+        CatMembersCacheData,
+        BaseReferences<
+          _$AppDatabase,
+          $CatMembersCacheTable,
+          CatMembersCacheData
+        >,
+      ),
+      CatMembersCacheData,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4427,4 +6808,12 @@ class $AppDatabaseManager {
       $$TilesTableTableManager(_db, _db.tiles);
   $$ReminderRulesTableTableManager get reminderRules =>
       $$ReminderRulesTableTableManager(_db, _db.reminderRules);
+  $$SyncOutboxTableTableManager get syncOutbox =>
+      $$SyncOutboxTableTableManager(_db, _db.syncOutbox);
+  $$CatCloudMetaTableTableManager get catCloudMeta =>
+      $$CatCloudMetaTableTableManager(_db, _db.catCloudMeta);
+  $$CachedProfilesTableTableManager get cachedProfiles =>
+      $$CachedProfilesTableTableManager(_db, _db.cachedProfiles);
+  $$CatMembersCacheTableTableManager get catMembersCache =>
+      $$CatMembersCacheTableTableManager(_db, _db.catMembersCache);
 }

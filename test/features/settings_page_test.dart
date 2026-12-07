@@ -179,7 +179,13 @@ void main() {
     final repository = _Repository();
     await mount(tester, repository: repository);
     final time = find.byKey(const ValueKey('settings-notification-time'));
+    await tester.scrollUntilVisible(
+      time,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.ensureVisible(time);
+    await flush(tester);
     await tester.tap(time);
     await flush(tester);
     final fields = find.descendant(
@@ -273,6 +279,8 @@ void main() {
       -250,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(manage);
+    await flush(tester);
     await tester.tap(manage);
     await flush(tester);
     expect(find.text('提醒管理目的地'), findsOneWidget);

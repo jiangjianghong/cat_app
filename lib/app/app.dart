@@ -7,6 +7,7 @@ import '../core/theme/app_theme.dart';
 import '../core/theme/colors.dart';
 import '../core/utils/haptics.dart';
 import '../core/widgets/startup_reveal.dart';
+import '../data/cloud/cloud_providers.dart';
 import '../data/providers.dart';
 import '../features/cat/cat_profile_providers.dart';
 import '../features/reminders/reminder_providers.dart';
@@ -40,6 +41,9 @@ class _CatAppState extends ConsumerState<CatApp> with WidgetsBindingObserver {
       ref.invalidate(historyNowProvider);
       ref.invalidate(reminderClockProvider);
       ref.read(notificationControllerProvider.notifier).refresh();
+      if (ref.read(authUserProvider).value != null) {
+        unawaited(ref.read(syncEngineProvider).onAppResumed());
+      }
     }
   }
 
@@ -47,6 +51,9 @@ class _CatAppState extends ConsumerState<CatApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final settings =
         ref.watch(appSettingsProvider).value ?? const AppSettings();
+    if (ref.watch(authUserProvider).value != null) {
+      ref.watch(syncEngineProvider);
+    }
     if (ref.read(hapticsEnabledProvider) != settings.hapticsEnabled) {
       final bool nextHaptics = settings.hapticsEnabled;
       scheduleMicrotask(() {

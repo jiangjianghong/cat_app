@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +7,8 @@ import 'package:intl/intl.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/colors.dart';
 import '../../core/utils/date_x.dart';
+import '../../core/widgets/paw_toast.dart';
+import '../../data/cloud/cloud_providers.dart';
 import '../../data/db/database.dart';
 import '../../data/db/web_database_options.dart';
 import '../../data/models/enums.dart';
@@ -126,6 +129,14 @@ class _CatProfilePageState extends ConsumerState<CatProfilePage> {
             actions: [
               if (cat.value != null) ...[
                 IconButton(
+                  key: const ValueKey('profile-sharing'),
+                  tooltip: '共同管理',
+                  icon: const Icon(Icons.group_add_outlined),
+                  onPressed: () => themedContext.push(
+                    '/cats/${Uri.encodeComponent(widget.catId)}/sharing',
+                  ),
+                ),
+                IconButton(
                   key: const ValueKey('profile-reminders'),
                   tooltip: '管理提醒',
                   icon: const Icon(Icons.notifications_none),
@@ -170,6 +181,14 @@ class _CatProfilePageState extends ConsumerState<CatProfilePage> {
     final weights = ref.watch(weightHistoryProvider(weightKey));
     final timeline = ref.watch(catTimelineProvider(cat.id));
     final now = ref.watch(historyNowProvider);
+    final bool signedIn = ref.watch(authUserProvider).value != null;
+    final CatCloudMetaData? cloudMeta = signedIn
+        ? ref.watch(catCloudMetaProvider(cat.id)).value
+        : null;
+    final List<CatMembersCacheData> cachedMembers = signedIn
+        ? (ref.watch(catMembersCacheProvider(cat.id)).value ??
+              const <CatMembersCacheData>[])
+        : const <CatMembersCacheData>[];
     final String? together = cat.adoptedAt == null
         ? null
         : formatCompanionshipDays(
@@ -267,6 +286,42 @@ class _CatProfilePageState extends ConsumerState<CatProfilePage> {
                                 ),
                                 if (together != null)
                                   Chip(label: Text(together)),
+                                if (cloudMeta?.shareCode != null &&
+                                    cloudMeta!.shareCode!.isNotEmpty)
+                                  ActionChip(
+                                    key: const ValueKey('profile-share-code'),
+                                    avatar: const Icon(
+                                      Icons.copy_rounded,
+                                      size: 15,
+                                    ),
+                                    label: Text('ID: ${cloudMeta.shareCode!}'),
+                                    onPressed: () async {
+                                      await Clipboard.setData(
+                                        ClipboardData(
+                                          text: cloudMeta.shareCode!,
+                                        ),
+                                      );
+                                      if (context.mounted) {
+                                        showPawToast(
+                                          context,
+                                          '已复制猫咪 ID：${cloudMeta.shareCode!}',
+                                        );
+                                      }
+                                    },
+                                  ),
+                                if (cachedMembers.length > 1)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.group_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      '${cachedMembers.length} 人共同管理',
+                                    ),
+                                    onPressed: () => context.push(
+                                      '/cats/${Uri.encodeComponent(cat.id)}/sharing',
+                                    ),
+                                  ),
                               ],
                             ),
                             if (cat.birthday != null)

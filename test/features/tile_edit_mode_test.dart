@@ -198,8 +198,8 @@ void main() {
     );
   });
 
-  testWidgets('8 格已满时双击放大被拒绝并提示', (WidgetTester tester) async {
-    // 种子 5 格，再加 3 块 small 顶满 8 格。
+  testWidgets('超过 8 格时双击仍可自由放大为宽磁贴', (WidgetTester tester) async {
+    // 种子 5 格，再加 3 块 small 到 8 格。
     await tester.runAsync(() async {
       await tiles.add(catId, RecordType.temperature);
       await tiles.add(catId, RecordType.checkup);
@@ -215,12 +215,12 @@ void main() {
     await tester.tap(find.byType(TileCard).at(1));
     await settle(tester);
 
-    expect(find.text('先移除一个'), findsOneWidget);
+    expect(find.text('先移除一个'), findsNothing);
     final List<Tile> list = await dbTiles(tester);
     expect(
       list.firstWhere((Tile t) => t.recordType == 'dewormInternal').size,
-      TileSize.small,
-      reason: '放不下就不该改',
+      TileSize.wide,
+      reason: '解除上限后应允许继续放大磁贴',
     );
   });
 

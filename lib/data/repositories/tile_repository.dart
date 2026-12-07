@@ -21,9 +21,6 @@ class TileRepository {
 
   static String _uuidV4() => const Uuid().v4();
 
-  /// 首页格子上限。wide 占 2 格、small 占 1 格。
-  static const int maxSlots = 8;
-
   Stream<List<Tile>> watchForCat(String catId) {
     return (_db.select(_db.tiles)
           ..where((Tiles t) => t.catId.equals(catId) & t.deletedAt.isNull())
@@ -50,8 +47,7 @@ class TileRepository {
 
   /// 加一块磁贴到末尾。
   ///
-  /// 返回 false 表示加不下（超出 [maxSlots]）或该类型已在首页——
-  /// 调用方据此把抽屉里的 `+` 置灰。不抛异常，因为「加满了」是正常状态而非错误。
+  /// 返回 false 表示该类型已在首页，不重复添加。
   Future<bool> add(
     String catId,
     RecordType type, {
@@ -67,12 +63,6 @@ class TileRepository {
       final List<Tile> tiles = await _aliveTiles(catId);
 
       if (tiles.any((Tile t) => t.recordType == type.storageKey)) return false;
-
-      final int used = tiles.fold<int>(
-        0,
-        (int sum, Tile t) => sum + t.size.slots,
-      );
-      if (used + size.slots > maxSlots) return false;
 
       final int ts = _now().millisecondsSinceEpoch;
       final int nextOrder = tiles.isEmpty
@@ -128,17 +118,11 @@ class TileRepository {
     });
   }
 
-  /// 切换单块磁贴的大小。返回 false 表示放大后会超出格子上限或目标磁贴已不存在。
+  /// 切换单块磁贴的大小。返回 false 表示目标磁贴已不存在。
   Future<bool> setSize(String catId, String tileId, TileSize size) {
     return _db.transaction(() async {
       final List<Tile> tiles = await _aliveTiles(catId);
       if (!tiles.any((Tile t) => t.id == tileId)) return false;
-      final int used = tiles.fold<int>(
-        0,
-        (int sum, Tile t) =>
-            sum + (t.id == tileId ? size.slots : t.size.slots),
-      );
-      if (used > maxSlots) return false;
 
       final int ts = _now().millisecondsSinceEpoch;
       await (_db.update(_db.tiles)

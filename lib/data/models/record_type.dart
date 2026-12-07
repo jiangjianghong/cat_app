@@ -222,13 +222,13 @@ enum RecordType {
 
   // ── 生活日常 ──────────────────────────────
   foodChange(
-    label: '换粮',
+    label: '添粮 / 换粮',
     icon: Icons.restaurant_outlined,
     category: RecordCategory.daily,
     form: RecordFormKind.chips,
     display: TileDisplayKind.schedule,
     entryLabel: '粮食品牌',
-    entryHint: '例如：皇家',
+    entryHint: '例如：渴望、皇家',
   ),
   litterChange(
     label: '换猫砂',

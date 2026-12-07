@@ -36,11 +36,15 @@ class RecordDraft {
           RecordType.temperature => 38.5,
           _ => null,
         };
+    final Map<String, Object?> initialExtra = type == RecordType.foodChange
+        ? const <String, Object?>{'foodAction': 'refill', 'foodWeightUnit': 'g'}
+        : const <String, Object?>{};
     return RecordDraft(
       catId: catId,
       type: type,
       occurredAt: now,
       numValue: fallback,
+      extra: initialExtra,
     );
   }
 
@@ -150,6 +154,12 @@ class RecordDraft {
   String? get vaccineKind => extra['vaccineKind'] as String?;
   String? get mood => extra['mood'] as String?;
   String? get anomalyKind => extra['anomalyKind'] as String?;
+  String? get foodAction =>
+      extra['foodAction'] is String ? extra['foodAction'] as String : null;
+  double? get foodWeight =>
+      extra['foodWeight'] is num ? (extra['foodWeight'] as num).toDouble() : null;
+  String get foodWeightUnit => extra['foodWeightUnit'] == 'kg' ? 'kg' : 'g';
+  bool get foodWeightInvalid => extra['foodWeightInvalid'] == true;
 
   static String? _normalize(String? value) {
     final String? trimmed = value?.trim();

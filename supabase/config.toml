@@ -1,0 +1,30 @@
+# A string used to distinguish different Supabase projects on the same host.
+project_id = "cat_app"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[realtime]
+enabled = true
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+# 免费版托管项目未配置自定义 SMTP 时建议保持 false，配置自定义 SMTP 后可按需改为 true。
+enable_confirmations = false
+
+[functions.login-with-identifier]
+verify_jwt = false

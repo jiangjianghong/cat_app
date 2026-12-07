@@ -11,6 +11,8 @@ import '../../core/widgets/ambient_backdrop.dart';
 import '../../core/widgets/cat_refresh_indicator.dart';
 import '../../core/widgets/paw_toast.dart';
 import '../../core/widgets/sleeping_cat_illustration.dart';
+import '../../data/cloud/cloud_models.dart';
+import '../../data/cloud/cloud_providers.dart';
 import '../../data/db/database.dart';
 import '../../data/db/web_database_options.dart';
 import '../../data/models/record_type.dart';
@@ -196,6 +198,9 @@ class _HomeScaffold extends ConsumerWidget {
       ref.listenManual(tileWeightTrendRecordsProvider(catId), (_, _) {}),
     ];
     try {
+      if (ref.read(authUserProvider).value != null) {
+        await ref.read(syncEngineProvider).syncNow();
+      }
       ref.invalidate(localDayProvider);
       ref.invalidate(tileRecordsProvider);
       ref.invalidate(tileRuleProvider);
@@ -374,16 +379,24 @@ class _SettingsButton extends ConsumerWidget {
   const _SettingsButton();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => IconButton(
-    key: const ValueKey('home-settings'),
-    tooltip: '设置',
-    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-    onPressed: () {
-      ref.read(tileEditModeProvider.notifier).exit();
-      context.push('/settings');
-    },
-    icon: const Icon(Icons.settings_outlined),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final int inviteCount =
+        ref.watch(syncUiStateProvider).value?.incomingInvitesCount ?? 0;
+    return IconButton(
+      key: const ValueKey('home-settings'),
+      tooltip: '设置',
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      onPressed: () {
+        ref.read(tileEditModeProvider.notifier).exit();
+        context.push('/settings');
+      },
+      icon: Badge(
+        isLabelVisible: inviteCount > 0,
+        label: Text('$inviteCount'),
+        child: const Icon(Icons.settings_outlined),
+      ),
+    );
+  }
 }
 
 class _Greeting extends ConsumerWidget {
@@ -437,13 +450,16 @@ class _Greeting extends ConsumerWidget {
   }
 }
 
-class _Empty extends StatelessWidget {
+class _Empty extends ConsumerWidget {
   const _Empty({required this.palette});
 
   final CreamPalette palette;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final AuthUserSummary? user = ref.watch(authUserProvider).value;
+    final int inviteCount =
+        ref.watch(syncUiStateProvider).value?.incomingInvitesCount ?? 0;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -461,6 +477,16 @@ class _Empty extends StatelessWidget {
             label: const Text('创建第一只猫'),
             style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
           ),
+          if (user != null) ...<Widget>[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () => context.push('/account'),
+              icon: const Icon(Icons.group_add_outlined, size: 18),
+              label: Text(
+                inviteCount > 0 ? '查看共同管理邀请 ($inviteCount)' : '输入邀请码加入小猫',
+              ),
+            ),
+          ],
         ],
       ),
     );

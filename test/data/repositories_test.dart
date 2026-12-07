@@ -193,26 +193,31 @@ void main() {
       expect(await tiles.add(catId, RecordType.weight), isFalse);
     });
 
-    test('超出 8 格上限时拒绝添加', () async {
-      // 已占 5 格，再加 3 个小磁贴到 8 格
-      expect(await tiles.add(catId, RecordType.nailTrim), isTrue);
-      expect(await tiles.add(catId, RecordType.brushing), isTrue);
-      expect(await tiles.add(catId, RecordType.diary), isTrue);
-      expect(await tiles.usedSlots(catId), 8);
-
-      // 第 9 格加不下
-      expect(await tiles.add(catId, RecordType.checkup), isFalse);
+    test('不限制首屏磁贴数量，可添加超过 8 格及全部类型', () async {
+      // 已占 5 格，继续添加所有其余类型均可成功
+      for (final RecordType type in RecordType.values) {
+        if (<RecordType>{
+          RecordType.weight,
+          RecordType.dewormInternal,
+          RecordType.bath,
+          RecordType.vaccine,
+        }.contains(type)) {
+          continue;
+        }
+        expect(await tiles.add(catId, type), isTrue);
+      }
+      expect(await tiles.watchForCat(catId).first, hasLength(RecordType.values.length));
+      expect(await tiles.usedSlots(catId), greaterThan(8));
     });
 
-    test('宽磁贴占两格，放不下时被拒', () async {
+    test('支持在已超过 8 格时继续添加宽磁贴', () async {
       expect(await tiles.add(catId, RecordType.nailTrim), isTrue); // 6
       expect(await tiles.add(catId, RecordType.brushing), isTrue); // 7
-      // 还剩 1 格，宽磁贴要 2 格
       expect(
         await tiles.add(catId, RecordType.diary, size: TileSize.wide),
-        isFalse,
-      );
-      expect(await tiles.add(catId, RecordType.diary), isTrue); // 小的能放下
+        isTrue,
+      ); // 9
+      expect(await tiles.usedSlots(catId), 9);
     });
 
     test('移除后可以重新加回同一类型', () async {
@@ -238,7 +243,7 @@ void main() {
       );
     });
 
-    test('setSize 放大到超格时拒绝并保持原样', () async {
+    test('setSize 在超过 8 格时仍可自由放大为宽磁贴', () async {
       await tiles.add(catId, RecordType.nailTrim); // 6
       await tiles.add(catId, RecordType.brushing); // 7
       await tiles.add(catId, RecordType.diary); // 8
@@ -246,11 +251,12 @@ void main() {
       final Tile small = (await tiles.watchForCat(catId).first)
           .firstWhere((Tile t) => t.recordType == 'bath');
 
-      expect(await tiles.setSize(catId, small.id, TileSize.wide), isFalse);
+      expect(await tiles.setSize(catId, small.id, TileSize.wide), isTrue);
 
       final Tile after = (await tiles.watchForCat(catId).first)
           .firstWhere((Tile t) => t.id == small.id);
-      expect(after.size, TileSize.small);
+      expect(after.size, TileSize.wide);
+      expect(await tiles.usedSlots(catId), 9);
     });
 
     test('setSize 在格子够时生效', () async {

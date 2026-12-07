@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/app.dart';
+import 'data/cloud/supabase_config.dart';
 import 'data/providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initializeSupabaseSafely();
   final ProviderContainer container = ProviderContainer();
   runApp(
     UncontrolledProviderScope(container: container, child: const CatApp()),

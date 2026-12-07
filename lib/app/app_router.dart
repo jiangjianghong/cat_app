@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/models/record_type.dart';
+import '../features/account/account_page.dart';
+import '../features/account/auth_page.dart';
+import '../features/account/cat_sharing_page.dart';
 import '../features/cat/cat_editor_page.dart';
 import '../features/cat/cat_profile_page.dart';
 import '../features/detail/record_type_detail_page.dart';
@@ -25,6 +28,13 @@ final routerProvider = Provider<GoRouter>((Ref ref) {
         builder: (_, _) =>
             SettingsPage(backupSectionBuilder: (_) => const BackupSection()),
       ),
+      GoRoute(path: '/account', builder: (_, _) => const AccountPage()),
+      GoRoute(
+        path: '/account/auth',
+        builder: (_, GoRouterState state) => AuthPage(
+          initialRegister: state.uri.queryParameters['mode'] == 'register',
+        ),
+      ),
       GoRoute(path: '/cats/new', builder: (_, _) => const CatEditorPage()),
       GoRoute(
         path: '/cats/:catId',
@@ -35,6 +45,11 @@ final routerProvider = Provider<GoRouter>((Ref ref) {
         path: '/cats/:catId/edit',
         builder: (_, state) =>
             CatEditorPage(catId: state.pathParameters['catId']!),
+      ),
+      GoRoute(
+        path: '/cats/:catId/sharing',
+        builder: (_, state) =>
+            CatSharingPage(catId: state.pathParameters['catId']!),
       ),
       GoRoute(
         path: '/cats/:catId/records/:recordType',

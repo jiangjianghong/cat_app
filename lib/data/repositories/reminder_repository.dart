@@ -12,12 +12,37 @@ class ReminderRepository {
     this._db, {
     DateTime Function()? now,
     String Function()? newId,
+    this._shouldQueueSync,
+    this._onMutationQueued,
   }) : _now = now ?? DateTime.now,
        _newId = newId ?? _uuidV4;
 
   final AppDatabase _db;
   final DateTime Function() _now;
   final String Function() _newId;
+  final bool Function()? _shouldQueueSync;
+  final void Function()? _onMutationQueued;
+
+  Future<void> _enqueueSync(String ruleId, int ts) async {
+    if (_shouldQueueSync?.call() != true) return;
+    await _db
+        .into(_db.syncOutbox)
+        .insertOnConflictUpdate(
+          SyncOutboxCompanion.insert(
+            entityType: 'reminder_rule',
+            entityId: ruleId,
+            queuedAt: ts,
+            retryCount: const Value<int>(0),
+            lastError: const Value<String?>(null),
+          ),
+        );
+  }
+
+  void _notifyQueued() {
+    if (_shouldQueueSync?.call() == true) {
+      _onMutationQueued?.call();
+    }
+  }
 
   static String _uuidV4() => const Uuid().v4();
 
@@ -165,11 +190,12 @@ class ReminderRepository {
               .getSingleOrNull();
 
       if (existing == null) {
+        final String newRuleId = _newId();
         await _db
             .into(_db.reminderRules)
             .insert(
               ReminderRulesCompanion.insert(
-                id: _newId(),
+                id: newRuleId,
                 catId: catId,
                 recordType: type.storageKey,
                 intervalDays: intervalDays,
@@ -179,6 +205,7 @@ class ReminderRepository {
                 updatedAt: ts,
               ),
             );
+        await _enqueueSync(newRuleId, ts);
         return;
       }
 
@@ -192,7 +219,9 @@ class ReminderRepository {
           updatedAt: Value<int>(ts),
         ),
       );
+      await _enqueueSync(existing.id, ts);
     });
+    _notifyQueued();
   }
 
   /// 将某类型的周期配置一次性应用到全部未删除猫咪（适合多猫家庭统一调整外驱等周期）。
@@ -212,7 +241,7 @@ class ReminderRepository {
       throw ArgumentError.value(advanceDays, 'advanceDays', '须在 0 与周期天数之间');
     }
 
-    return _db.transaction(() async {
+    final int updatedCount = await _db.transaction(() async {
       final List<Cat> cats = await (_db.select(
         _db.cats,
       )..where((Cats c) => c.deletedAt.isNull())).get();
@@ -229,11 +258,12 @@ class ReminderRepository {
                 ))
                 .getSingleOrNull();
         if (existing == null) {
+          final String newRuleId = _newId();
           await _db
               .into(_db.reminderRules)
               .insert(
                 ReminderRulesCompanion.insert(
-                  id: _newId(),
+                  id: newRuleId,
                   catId: cat.id,
                   recordType: type.storageKey,
                   intervalDays: intervalDays,
@@ -243,6 +273,7 @@ class ReminderRepository {
                   updatedAt: ts,
                 ),
               );
+          await _enqueueSync(newRuleId, ts);
         } else {
           await (_db.update(
             _db.reminderRules,
@@ -254,10 +285,13 @@ class ReminderRepository {
               updatedAt: Value<int>(ts),
             ),
           );
+          await _enqueueSync(existing.id, ts);
         }
       }
       return cats.length;
     });
+    if (updatedCount > 0) _notifyQueued();
+    return updatedCount;
   }
 
   /// 将默认周期模板同步到全部存活猫咪：保留每只猫现有的提醒开关与合法提前天数，
@@ -275,7 +309,7 @@ class ReminderRepository {
     }
     if (intervals.isEmpty) return 0;
 
-    return _db.transaction(() async {
+    final int updatedCount = await _db.transaction(() async {
       final List<Cat> cats = await (_db.select(
         _db.cats,
       )..where((Cats c) => c.deletedAt.isNull())).get();
@@ -296,11 +330,12 @@ class ReminderRepository {
                   .getSingleOrNull();
           if (existing == null) {
             final int advanceDays = intervalDays < 3 ? intervalDays : 3;
+            final String newRuleId = _newId();
             await _db
                 .into(_db.reminderRules)
                 .insert(
                   ReminderRulesCompanion.insert(
-                    id: _newId(),
+                    id: newRuleId,
                     catId: cat.id,
                     recordType: type.storageKey,
                     intervalDays: intervalDays,
@@ -310,6 +345,7 @@ class ReminderRepository {
                     updatedAt: ts,
                   ),
                 );
+            await _enqueueSync(newRuleId, ts);
           } else {
             final int nextAdvance = existing.advanceDays > intervalDays
                 ? intervalDays
@@ -323,10 +359,13 @@ class ReminderRepository {
                 updatedAt: Value<int>(ts),
               ),
             );
+            await _enqueueSync(existing.id, ts);
           }
         }
       }
       return cats.length;
     });
+    if (updatedCount > 0) _notifyQueued();
+    return updatedCount;
   }
 }

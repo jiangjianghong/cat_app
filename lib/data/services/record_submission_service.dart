@@ -28,6 +28,11 @@ class RecordSubmissionService {
         newPaths.addAll(await _photos.commit(draft.pendingPhotos));
       }
       final Map<String, Object?> extra = <String, Object?>{...draft.extra};
+      extra.remove('foodWeightInvalid');
+      if (extra['foodWeight'] == null) {
+        extra.remove('foodWeight');
+        extra.remove('foodWeightUnit');
+      }
       if (draft.note != null) {
         extra['note'] = draft.note;
       } else {

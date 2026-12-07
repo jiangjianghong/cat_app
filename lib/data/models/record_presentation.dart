@@ -17,6 +17,7 @@ class RecordPresentation {
     this.note,
     this.numericValue,
     this.createdAt,
+    this.createdBy,
   });
 
   final String recordId;
@@ -24,6 +25,7 @@ class RecordPresentation {
   final RecordType type;
   final DateTime occurredAt;
   final DateTime? createdAt;
+  final String? createdBy;
   final String primarySummary;
   final Map<String, String> details;
   final List<String> photoPaths;
@@ -61,8 +63,35 @@ class RecordPresentation {
             ? '未记录数值'
             : '${numericValue.toStringAsFixed(1)} ${type.numeric!.unit}';
       case RecordFormKind.chips:
-        primarySummary = text ?? '已记录';
-        if (text != null) details[type.entryLabel ?? '内容'] = text;
+        if (type == RecordType.foodChange) {
+          final String? actionLabel = switch (payload.extra['foodAction']) {
+            'refill' => '添粮',
+            'switch' => '换粮',
+            _ => null,
+          };
+          final Object? rawWeight = payload.extra['foodWeight'];
+          final double? weight = rawWeight is num && rawWeight.isFinite && rawWeight > 0
+              ? rawWeight.toDouble()
+              : null;
+          final String unit = payload.extra['foodWeightUnit'] == 'kg'
+              ? 'kg'
+              : 'g';
+          final String? weightLabel = weight == null
+              ? null
+              : '${_formatWeight(weight)} $unit';
+          if (actionLabel != null) details['操作'] = actionLabel;
+          if (text != null) details[type.entryLabel ?? '粮食品牌'] = text;
+          if (weightLabel != null) details['重量'] = weightLabel;
+          final List<String> parts = <String>[
+            ?actionLabel,
+            ?text,
+            ?weightLabel,
+          ];
+          primarySummary = parts.isEmpty ? '已记录' : parts.join(' · ');
+        } else {
+          primarySummary = text ?? '已记录';
+          if (text != null) details[type.entryLabel ?? '内容'] = text;
+        }
       case RecordFormKind.segmented:
         final String label = _optionLabel(
           type,
@@ -94,6 +123,7 @@ class RecordPresentation {
       type: type,
       occurredAt: DateTime.fromMillisecondsSinceEpoch(record.occurredAt),
       createdAt: DateTime.fromMillisecondsSinceEpoch(record.createdAt),
+      createdBy: record.createdBy,
       primarySummary: primarySummary,
       numericValue: numericValue,
       details: Map<String, String>.unmodifiable(details),
@@ -114,5 +144,15 @@ class RecordPresentation {
     if (value is! String) return null;
     final String trimmed = value.trim();
     return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static String _formatWeight(double value) {
+    if (value == value.roundToDouble()) {
+      return value.toInt().toString();
+    }
+    return value
+        .toStringAsFixed(2)
+        .replaceFirst(RegExp(r'0+$'), '')
+        .replaceFirst(RegExp(r'\.$'), '');
   }
 }

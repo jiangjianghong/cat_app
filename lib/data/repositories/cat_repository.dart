@@ -42,13 +42,41 @@ class DeletedCatData {
 /// UI 一行不改。
 class CatRepository {
   /// [now] 与 [newId] 可注入以便测试拿到确定的时间戳与 id。
-  CatRepository(this._db, {DateTime Function()? now, String Function()? newId})
-    : _now = now ?? DateTime.now,
-      _newId = newId ?? _uuidV4;
+  CatRepository(
+    this._db, {
+    DateTime Function()? now,
+    String Function()? newId,
+    this._shouldQueueSync,
+    this._onMutationQueued,
+  }) : _now = now ?? DateTime.now,
+       _newId = newId ?? _uuidV4;
 
   final AppDatabase _db;
   final DateTime Function() _now;
   final String Function() _newId;
+  final bool Function()? _shouldQueueSync;
+  final void Function()? _onMutationQueued;
+
+  Future<void> _enqueueSync(String entityType, String entityId, int ts) async {
+    if (_shouldQueueSync?.call() != true) return;
+    await _db
+        .into(_db.syncOutbox)
+        .insertOnConflictUpdate(
+          SyncOutboxCompanion.insert(
+            entityType: entityType,
+            entityId: entityId,
+            queuedAt: ts,
+            retryCount: const Value<int>(0),
+            lastError: const Value<String?>(null),
+          ),
+        );
+  }
+
+  void _notifyQueued() {
+    if (_shouldQueueSync?.call() == true) {
+      _onMutationQueued?.call();
+    }
+  }
 
   static String _uuidV4() => const Uuid().v4();
 
@@ -101,7 +129,7 @@ class CatRepository {
     final int ts = _now().millisecondsSinceEpoch;
     final String id = _newId();
 
-    return _db.transaction(() async {
+    final Cat created = await _db.transaction(() async {
       final int nextOrder = await _maxSortOrder() + 1;
 
       await _db
@@ -122,6 +150,7 @@ class CatRepository {
               sortOrder: Value<int>(nextOrder),
             ),
           );
+      await _enqueueSync('cat', id, ts);
 
       for (int i = 0; i < _defaultTiles.length; i++) {
         final (RecordType type, TileSize size) = _defaultTiles[i];
@@ -149,11 +178,12 @@ class CatRepository {
             ? custom
             : type.defaultIntervalDays!;
         final int advanceDays = intervalDays < 3 ? intervalDays : 3;
+        final String ruleId = _newId();
         await _db
             .into(_db.reminderRules)
             .insert(
               ReminderRulesCompanion.insert(
-                id: _newId(),
+                id: ruleId,
                 catId: id,
                 recordType: type.storageKey,
                 intervalDays: intervalDays,
@@ -163,10 +193,13 @@ class CatRepository {
                 updatedAt: ts,
               ),
             );
+        await _enqueueSync('reminder_rule', ruleId, ts);
       }
 
       return (await getById(id))!;
     });
+    _notifyQueued();
+    return created;
   }
 
   /// Updates only editable profile fields, preserving identity and ordering.
@@ -181,8 +214,9 @@ class CatRepository {
     DateTime? birthday,
     String? breed,
     DateTime? adoptedAt,
-  }) {
-    return _db.transaction(() async {
+  }) async {
+    final int ts = _now().millisecondsSinceEpoch;
+    final Cat updated = await _db.transaction(() async {
       final int changed =
           await (_db.update(
             _db.cats,
@@ -198,14 +232,17 @@ class CatRepository {
               birthday: Value<int?>(birthday?.millisecondsSinceEpoch),
               breed: Value<String?>(breed),
               adoptedAt: Value<int?>(adoptedAt?.millisecondsSinceEpoch),
-              updatedAt: Value<int>(_now().millisecondsSinceEpoch),
+              updatedAt: Value<int>(ts),
             ),
           );
       if (changed != 1) throw CatNotFoundException(id);
-      final Cat? updated = await getById(id);
-      if (updated == null) throw CatNotFoundException(id);
-      return updated;
+      await _enqueueSync('cat', id, ts);
+      final Cat? row = await getById(id);
+      if (row == null) throw CatNotFoundException(id);
+      return row;
     });
+    _notifyQueued();
+    return updated;
   }
 
   Future<Set<String>> referencedAvatarPaths() async {
@@ -235,8 +272,8 @@ class CatRepository {
   }
 
   /// Reads the asset snapshot and soft-deletes every live related row atomically.
-  Future<DeletedCatData> softDeleteCascade(String catId) {
-    return _db.transaction(() async {
+  Future<DeletedCatData> softDeleteCascade(String catId) async {
+    final DeletedCatData result = await _db.transaction(() async {
       final Cat? cat = await getById(catId);
       if (cat == null) throw CatNotFoundException(catId);
       final List<CatRecord> records =
@@ -285,30 +322,40 @@ class CatRepository {
               updatedAt: Value<int>(timestamp),
             ),
           );
+      await _enqueueSync('cat', catId, timestamp);
       return DeletedCatData(
         cat: cat,
         recordCount: records.length,
         photoPaths: Set<String>.unmodifiable(photoPaths),
       );
     });
+    _notifyQueued();
+    return result;
   }
 
   Future<void> updateCat(Cat cat) async {
     final int ts = _now().millisecondsSinceEpoch;
-    await (_db.update(_db.cats)..where((Cats c) => c.id.equals(cat.id))).write(
-      cat.toCompanion(false).copyWith(updatedAt: Value<int>(ts)),
-    );
+    await _db.transaction(() async {
+      await (_db.update(_db.cats)..where((Cats c) => c.id.equals(cat.id)))
+          .write(cat.toCompanion(false).copyWith(updatedAt: Value<int>(ts)));
+      await _enqueueSync('cat', cat.id, ts);
+    });
+    _notifyQueued();
   }
 
   /// 软删除。行保留在表里只打 deletedAt——硬删除会让二期无法把
   /// 「这行被删了」同步给其他设备。
   Future<void> softDelete(String id) async {
     final int ts = _now().millisecondsSinceEpoch;
-    await (_db.update(
-      _db.cats,
-    )..where((Cats c) => c.id.equals(id) & c.deletedAt.isNull())).write(
-      CatsCompanion(deletedAt: Value<int?>(ts), updatedAt: Value<int>(ts)),
-    );
+    await _db.transaction(() async {
+      await (_db.update(
+        _db.cats,
+      )..where((Cats c) => c.id.equals(id) & c.deletedAt.isNull())).write(
+        CatsCompanion(deletedAt: Value<int?>(ts), updatedAt: Value<int>(ts)),
+      );
+      await _enqueueSync('cat', id, ts);
+    });
+    _notifyQueued();
   }
 
   /// 含已删除的猫在内的最大 sortOrder，保证新猫排在最后且不与旧值撞号。

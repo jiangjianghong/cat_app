@@ -27,6 +27,7 @@ dependencies:
   shared_preferences: ^2.5.3
   timezone: ^0.10.1
   uuid: ^4.6.0
+  supabase_flutter: 2.18.3
 
 dev_dependencies:
   flutter_test:

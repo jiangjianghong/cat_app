@@ -4,6 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme/colors.dart';
 import '../../core/widgets/paw_toast.dart';
+import '../../data/cloud/account_avatars.dart';
+import '../../data/cloud/cloud_models.dart';
+import '../../data/cloud/cloud_providers.dart';
+import '../../data/db/database.dart';
 import '../../data/models/history_range.dart';
 import '../../data/models/record_type.dart';
 import '../../data/providers.dart';
@@ -85,6 +89,8 @@ class SettingsPage extends ConsumerWidget {
                       action: '重试保存',
                       onAction: write.busy ? null : controller.retryLastWrite,
                     ),
+                  _AccountSyncCard(palette: palette),
+                  const SizedBox(height: 20),
                   _SettingsSection(
                     title: '外观与动效',
                     children: [
@@ -270,7 +276,7 @@ class SettingsPage extends ConsumerWidget {
                       const Text('把相伴的日子，一次次记下来。'),
                       const SizedBox(height: 12),
                       Text(
-                        '资料与照片保存在当前设备，不会自动同步到其他设备。',
+                        '未登录时数据仅保存在当前设备，不会自动同步到其他设备；登录后自动同步猫咪资料、记录与提醒规则，照片与首页磁贴布局仍保留在本机。',
                         style: TextStyle(color: palette.textSecondary),
                       ),
                       const SizedBox(height: 8),
@@ -622,6 +628,80 @@ class _IntervalNumberDialogState extends State<_IntervalNumberDialog> {
         ),
       ],
     );
+  }
+}
+
+class _AccountSyncCard extends ConsumerWidget {
+  const _AccountSyncCard({required this.palette});
+
+  final CreamPalette palette;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final AuthUserSummary? user = ref.watch(authUserProvider).value;
+    final CachedProfile? profile = ref.watch(currentUserProfileProvider);
+    final SyncUiState syncState =
+        ref.watch(syncUiStateProvider).value ?? const SyncUiState();
+
+    return _SettingsSection(
+      title: '账号与云同步',
+      children: <Widget>[
+        if (user == null) ...<Widget>[
+          ListTile(
+            key: const ValueKey<String>('settings-account-guest'),
+            contentPadding: EdgeInsets.zero,
+            leading: const AccountAvatarBadge(avatarKey: 'cream_paw', size: 44),
+            title: const Text('登录 / 注册账号'),
+            subtitle: const Text('开启实时云同步，并邀请家人共同管理同一只小猫'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/account/auth'),
+          ),
+        ] else ...<Widget>[
+          ListTile(
+            key: const ValueKey<String>('settings-account-signed-in'),
+            contentPadding: EdgeInsets.zero,
+            leading: AccountAvatarBadge(
+              avatarKey: profile?.avatarKey ?? 'cream_paw',
+              size: 44,
+            ),
+            title: Row(
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    profile?.displayName.isNotEmpty == true
+                        ? profile!.displayName
+                        : (user.email.isNotEmpty ? user.email : '已登录账号'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (syncState.incomingInvitesCount > 0) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Badge.count(count: syncState.incomingInvitesCount),
+                ],
+              ],
+            ),
+            subtitle: Text(_subtitle(profile, syncState)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/account'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  String _subtitle(CachedProfile? profile, SyncUiState state) {
+    final String status = switch (state.status) {
+      SyncStatus.syncing => '正在同步…',
+      SyncStatus.error => '同步重试中',
+      SyncStatus.synced => state.realtimeConnected ? '实时云同步已连接' : '云端已同步',
+      _ => '已开启云同步',
+    };
+    final String handle =
+        profile?.username.isNotEmpty == true ? '@${profile!.username} · ' : '';
+    final String pending = state.pendingCount > 0
+        ? ' · 待上传 ${state.pendingCount} 条'
+        : '';
+    return '$handle$status$pending';
   }
 }
 

@@ -24,21 +24,20 @@ class CatSwitcher extends ConsumerStatefulWidget {
 class _CatSwitcherState extends ConsumerState<CatSwitcher>
     with SingleTickerProviderStateMixin {
   final GlobalKey _viewportKey = GlobalKey();
-  late final AnimationController _focus = AnimationController(
+  late final AnimationController _pulse = AnimationController(
     vsync: this,
-    duration: AppDurations.catSwitch,
+    duration: const Duration(milliseconds: 260),
   );
-  String? _focusingCat;
-  double _travel = 0;
+  String? _pulsingCat;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (MediaQuery.disableAnimationsOf(context) ||
         !TickerMode.valuesOf(context).enabled) {
-      _focus.stop();
-      _focus.value = 1;
-      _focusingCat = null;
+      _pulse.stop();
+      _pulse.value = 1;
+      _pulsingCat = null;
     }
   }
 
@@ -49,26 +48,36 @@ class _CatSwitcherState extends ConsumerState<CatSwitcher>
     }
     ref.read(selectedCatIdProvider.notifier).select(cat.id);
     if (MediaQuery.disableAnimationsOf(context)) return;
-    final viewport = _viewportKey.currentContext?.findRenderObject();
-    final avatar = avatarContext.findRenderObject();
-    if (viewport is! RenderBox ||
-        avatar is! RenderBox ||
-        !viewport.hasSize ||
-        !avatar.hasSize) {
-      return;
+
+    // 仅当被点击的头像有部分超出横向可视区域时，平滑滚入视野，避免原地跳动。
+    final RenderObject? viewport = _viewportKey.currentContext
+        ?.findRenderObject();
+    final RenderObject? avatar = avatarContext.findRenderObject();
+    if (viewport is RenderBox &&
+        avatar is RenderBox &&
+        viewport.hasSize &&
+        avatar.hasSize) {
+      final double viewLeft = viewport.localToGlobal(Offset.zero).dx;
+      final double viewRight = viewLeft + viewport.size.width;
+      final double itemLeft = avatar.localToGlobal(Offset.zero).dx;
+      final double itemRight = itemLeft + avatar.size.width;
+      if (itemLeft < viewLeft + 8 || itemRight > viewRight - 8) {
+        Scrollable.ensureVisible(
+          avatarContext,
+          alignment: 0.5,
+          duration: AppDurations.normal,
+          curve: AppCurves.smooth,
+        );
+      }
     }
-    setState(() {
-      _focusingCat = cat.id;
-      _travel =
-          viewport.localToGlobal(Offset(viewport.size.width / 2, 0)).dx -
-          avatar.localToGlobal(Offset(avatar.size.width / 2, 0)).dx;
-    });
-    _focus.forward(from: 0);
+
+    setState(() => _pulsingCat = cat.id);
+    _pulse.forward(from: 0);
   }
 
   @override
   void dispose() {
-    _focus.dispose();
+    _pulse.dispose();
     super.dispose();
   }
 
@@ -106,31 +115,27 @@ class _CatSwitcherState extends ConsumerState<CatSwitcher>
           );
           if (reduceMotion) return avatar;
           return AnimatedBuilder(
-                animation: _focus,
+                animation: _pulse,
                 child: avatar,
                 builder: (context, child) {
-                  final focus = _focusingCat == null || _focus.isCompleted
-                      ? 0.0
-                      : math.sin(math.pi * _focus.value).clamp(0.0, 1.0);
-                  return Opacity(
-                    opacity: cat.id == _focusingCat ? 1 : 1 - focus * 0.8,
-                    child: Transform.translate(
-                      key: ValueKey('cat-focus-${cat.id}'),
-                      offset: Offset(
-                        cat.id == _focusingCat ? _travel * focus : 0,
-                        0,
-                      ),
-                      child: Transform.scale(
-                        scale: 1 + (cat.id == _focusingCat ? focus * 0.18 : 0),
-                        child: child,
-                      ),
-                    ),
+                  final double pulse =
+                      _pulsingCat == cat.id && !_pulse.isCompleted
+                      ? math
+                            .sin(
+                              math.pi * AppCurves.smooth.transform(_pulse.value),
+                            )
+                            .clamp(0.0, 1.0)
+                      : 0.0;
+                  return Transform.scale(
+                    key: ValueKey('cat-focus-${cat.id}'),
+                    scale: 1 + pulse * 0.08,
+                    child: child,
                   );
                 },
               )
               .animate(delay: AppDurations.stagger * i)
               .fadeIn(duration: AppDurations.normal)
-              .scaleXY(begin: 0.7, end: 1, curve: AppCurves.smooth);
+              .scaleXY(begin: 0.86, end: 1, curve: AppCurves.smooth);
         },
       ),
     );

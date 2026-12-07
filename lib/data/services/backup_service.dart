@@ -140,7 +140,11 @@ class BackupService {
           'schemaVersion': schemaVersion,
           'exportedAt': _now().millisecondsSinceEpoch,
           'cats': cats.map((row) => row.toJson()).toList(),
-          'records': records.map((row) => row.toJson()).toList(),
+          'records': records.map((row) {
+            final json = Map<String, Object?>.of(row.toJson());
+            json.remove('createdBy');
+            return json;
+          }).toList(),
           'tiles': tiles.map((row) => row.toJson()).toList(),
           'reminder_rules': rules.map((row) => row.toJson()).toList(),
           'photos': <Object?>[],
@@ -470,7 +474,6 @@ class BackupService {
     final tiles = <Tile>[];
     final tileKeys = <String>{};
     final tileOrders = <String>{};
-    final slots = <String, int>{};
     for (final row in tileRows) {
       validateSync(row, _tileFields, '磁贴');
       final catId = owner(row);
@@ -481,8 +484,6 @@ class BackupService {
       final size = TileSize.values.byName(sizeName);
       final order = _integer(row['sortOrder'], '磁贴排序');
       _check(tileOrders.add('$catId/$order'), '同一只猫包含重复磁贴排序');
-      slots[catId] = (slots[catId] ?? 0) + size.slots;
-      _check(slots[catId]! <= 8, '猫咪磁贴容量超过 8 格');
       tiles.add(
         Tile(
           id: row['id']! as String,

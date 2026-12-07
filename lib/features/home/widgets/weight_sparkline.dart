@@ -149,6 +149,7 @@ class _WeightSparklineState extends State<WeightSparkline>
       image: true,
       child: RepaintBoundary(
         child: SizedBox(
+          width: double.infinity,
           height: widget.height,
           child: CustomPaint(
             key: const ValueKey<String>('weight-sparkline-paint'),
@@ -211,19 +212,55 @@ class _WeightSparklinePainter extends CustomPainter {
         ),
     ];
     final Path path = Path()..moveTo(positions.first.dx, positions.first.dy);
-    for (final Offset position in positions.skip(1)) {
-      path.lineTo(position.dx, position.dy);
+    if (positions.length == 2) {
+      path.lineTo(positions[1].dx, positions[1].dy);
+    } else if (positions.length > 2) {
+      for (int i = 1; i < positions.length - 1; i++) {
+        final Offset mid = Offset(
+          (positions[i].dx + positions[i + 1].dx) / 2,
+          (positions[i].dy + positions[i + 1].dy) / 2,
+        );
+        path.quadraticBezierTo(
+          positions[i].dx,
+          positions[i].dy,
+          mid.dx,
+          mid.dy,
+        );
+      }
+      path.lineTo(positions.last.dx, positions.last.dy);
     }
     final double reveal = AppCurves.smooth.transform(draw.value.clamp(0, 1));
     final Paint line = Paint()
       ..color = color
-      ..strokeWidth = 2
+      ..strokeWidth = size.width > 120 ? 2.3 : 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     if (positions.length > 1) {
       for (final metric in path.computeMetrics()) {
-        canvas.drawPath(metric.extractPath(0, metric.length * reveal), line);
+        final double length = metric.length * reveal;
+        final Path revealed = metric.extractPath(0, length);
+        if (size.height >= 28 && length > 1) {
+          final Offset? tip = metric.getTangentForOffset(length)?.position;
+          final double endX = tip?.dx ?? positions.last.dx;
+          final Path fill = Path.from(revealed)
+            ..lineTo(endX, size.height)
+            ..lineTo(positions.first.dx, size.height)
+            ..close();
+          canvas.drawPath(
+            fill,
+            Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  color.withValues(alpha: 0.16),
+                  color.withValues(alpha: 0.0),
+                ],
+              ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
+          );
+        }
+        canvas.drawPath(revealed, line);
       }
     }
     if (reveal < 1) return;

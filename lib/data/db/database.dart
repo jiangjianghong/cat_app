@@ -71,8 +71,11 @@ class Records extends Table with SyncColumns {
   /// 类型特有字段，如 `{"vaccineKind":"猫三联"}`。
   TextColumn get extraJson => text().nullable()();
 
-  /// JSON 数组字符串，元素为相对路径。
+  /// JSON 数组字符串，元素为相对路径（仅存本机，不随云同步）。
   TextColumn get photoPaths => text().nullable()();
+
+  /// 云同步录入人 user_id（UUID）；游客模式或旧数据为 null。
+  TextColumn get createdBy => text().nullable()();
 
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{id};
@@ -107,7 +110,74 @@ class ReminderRules extends Table with SyncColumns {
   Set<Column<Object>> get primaryKey => <Column<Object>>{id};
 }
 
-@DriftDatabase(tables: <Type>[Cats, Records, Tiles, ReminderRules])
+/// 本地待推送的云同步队列（按 entityType + entityId 去重合并）。
+class SyncOutbox extends Table {
+  /// 'cat' | 'record' | 'reminder_rule'
+  TextColumn get entityType => text()();
+  TextColumn get entityId => text()();
+  IntColumn get queuedAt => integer()();
+  IntColumn get retryCount => integer().withDefault(const Constant(0))();
+  TextColumn get lastError => text().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{entityType, entityId};
+}
+
+/// 每只猫的本地云同步元数据（唯一短码、角色、所属创建者与增量拉取游标）。
+class CatCloudMeta extends Table {
+  TextColumn get catId => text()();
+  TextColumn get shareCode => text().nullable()();
+  TextColumn get ownerId => text().nullable()();
+
+  /// 'owner' | 'admin'
+  TextColumn get myRole => text().nullable()();
+
+  /// 上次增量拉取成功的服务端 ISO-8601 时间戳（按猫独立，确保新加入的猫全量回补）。
+  TextColumn get lastCursor => text().nullable()();
+
+  BoolColumn get syncedToCloud =>
+      boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{catId};
+}
+
+/// 共同管理员与记录录入人的本地档案快照（供离线展示昵称与预设头像）。
+class CachedProfiles extends Table {
+  TextColumn get userId => text()();
+  TextColumn get username => text()();
+  TextColumn get displayName => text()();
+  TextColumn get avatarKey =>
+      text().withDefault(const Constant('cream_paw'))();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{userId};
+}
+
+/// 每只猫的共同管理员关系缓存。
+class CatMembersCache extends Table {
+  TextColumn get catId => text()();
+  TextColumn get userId => text()();
+  TextColumn get role => text()();
+  IntColumn get joinedAt => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{catId, userId};
+}
+
+@DriftDatabase(
+  tables: <Type>[
+    Cats,
+    Records,
+    Tiles,
+    ReminderRules,
+    SyncOutbox,
+    CatCloudMeta,
+    CachedProfiles,
+    CatMembersCache,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   /// 传入 [executor] 用于测试（内存库）；不传则打开磁盘上的正式库。
   AppDatabase([QueryExecutor? executor])
@@ -117,7 +187,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -144,6 +214,15 @@ class AppDatabase extends _$AppDatabase {
         'CREATE UNIQUE INDEX reminder_cat_type_alive '
         'ON reminder_rules (cat_id, record_type) WHERE deleted_at IS NULL',
       );
+    },
+    onUpgrade: (Migrator m, int from, int to) async {
+      if (from < 2) {
+        await m.addColumn(records, records.createdBy);
+        await m.createTable(syncOutbox);
+        await m.createTable(catCloudMeta);
+        await m.createTable(cachedProfiles);
+        await m.createTable(catMembersCache);
+      }
     },
     beforeOpen: (OpeningDetails details) async {
       await customStatement('PRAGMA foreign_keys = ON');

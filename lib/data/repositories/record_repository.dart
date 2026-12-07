@@ -24,12 +24,39 @@ class RecordRepository {
     this._db, {
     DateTime Function()? now,
     String Function()? newId,
+    this._currentUserId,
+    this._shouldQueueSync,
+    this._onMutationQueued,
   }) : _now = now ?? DateTime.now,
        _newId = newId ?? _uuidV4;
 
   final AppDatabase _db;
   final DateTime Function() _now;
   final String Function() _newId;
+  final String? Function()? _currentUserId;
+  final bool Function()? _shouldQueueSync;
+  final void Function()? _onMutationQueued;
+
+  Future<void> _enqueueSync(String recordId, int ts) async {
+    if (_shouldQueueSync?.call() != true) return;
+    await _db
+        .into(_db.syncOutbox)
+        .insertOnConflictUpdate(
+          SyncOutboxCompanion.insert(
+            entityType: 'record',
+            entityId: recordId,
+            queuedAt: ts,
+            retryCount: const Value<int>(0),
+            lastError: const Value<String?>(null),
+          ),
+        );
+  }
+
+  void _notifyQueued() {
+    if (_shouldQueueSync?.call() == true) {
+      _onMutationQueued?.call();
+    }
+  }
 
   static final List<String> _knownTypeKeys = RecordType.values
       .map((RecordType type) => type.storageKey)
@@ -214,7 +241,7 @@ class RecordRepository {
 
     // A photo commit can outlive its dismissed sheet. Serialize this check and
     // insert with cascade deletion so a late save cannot revive deleted data.
-    return _db.transaction(() async {
+    final CatRecord inserted = await _db.transaction(() async {
       final Cat? cat =
           await (_db.select(_db.cats)
                 ..where((Cats c) => c.id.equals(catId) & c.deletedAt.isNull()))
@@ -239,15 +266,19 @@ class RecordRepository {
                     ? null
                     : jsonEncode(photoPaths),
               ),
+              createdBy: Value<String?>(_currentUserId?.call()),
               createdAt: ts,
               updatedAt: ts,
             ),
           );
+      await _enqueueSync(id, ts);
 
       return (_db.select(
         _db.records,
       )..where((Records r) => r.id.equals(id))).getSingle();
     });
+    _notifyQueued();
+    return inserted;
   }
 
   Future<CatRecord?> getById(String id) {
@@ -265,69 +296,78 @@ class RecordRepository {
     List<String>? photoPaths,
   }) async {
     final int ts = _now().millisecondsSinceEpoch;
-    return _db.transaction(() async {
-      final CatRecord? existing = await getById(id);
-      if (existing == null) throw RecordNotFoundException(id);
+    final ({CatRecord record, Set<String> removedPhotoPaths}) result = await _db
+        .transaction(() async {
+          final CatRecord? existing = await getById(id);
+          if (existing == null) throw RecordNotFoundException(id);
 
-      final Cat? cat =
-          await (_db.select(_db.cats)..where(
-                (Cats c) => c.id.equals(existing.catId) & c.deletedAt.isNull(),
-              ))
-              .getSingleOrNull();
-      if (cat == null) throw CatNotFoundException(existing.catId);
+          final Cat? cat =
+              await (_db.select(_db.cats)..where(
+                    (Cats c) =>
+                        c.id.equals(existing.catId) & c.deletedAt.isNull(),
+                  ))
+                  .getSingleOrNull();
+          if (cat == null) throw CatNotFoundException(existing.catId);
 
-      final Set<String> previousPhotos = ParsedRecordPayload.parse(
-        existing,
-      ).photoPaths.toSet();
-      final List<String> nextPhotos = photoPaths == null
-          ? const <String>[]
-          : photoPaths
-                .map((String p) => p.trim())
-                .where((String p) => p.isNotEmpty)
-                .toList(growable: false);
-      final Set<String> removedPhotos = previousPhotos.difference(
-        nextPhotos.toSet(),
-      );
+          final Set<String> previousPhotos = ParsedRecordPayload.parse(
+            existing,
+          ).photoPaths.toSet();
+          final List<String> nextPhotos = photoPaths == null
+              ? const <String>[]
+              : photoPaths
+                    .map((String p) => p.trim())
+                    .where((String p) => p.isNotEmpty)
+                    .toList(growable: false);
+          final Set<String> removedPhotos = previousPhotos.difference(
+            nextPhotos.toSet(),
+          );
 
-      await (_db.update(
-        _db.records,
-      )..where((Records r) => r.id.equals(id) & r.deletedAt.isNull())).write(
-        RecordsCompanion(
-          occurredAt: Value<int>(occurredAt.millisecondsSinceEpoch),
-          numValue: Value<double?>(numValue),
-          textValue: Value<String?>(textValue),
-          extraJson: Value<String?>(
-            extra == null || extra.isEmpty ? null : jsonEncode(extra),
-          ),
-          photoPaths: Value<String?>(
-            nextPhotos.isEmpty ? null : jsonEncode(nextPhotos),
-          ),
-          updatedAt: Value<int>(ts),
-        ),
-      );
+          await (_db.update(
+            _db.records,
+          )..where((Records r) => r.id.equals(id) & r.deletedAt.isNull())).write(
+            RecordsCompanion(
+              occurredAt: Value<int>(occurredAt.millisecondsSinceEpoch),
+              numValue: Value<double?>(numValue),
+              textValue: Value<String?>(textValue),
+              extraJson: Value<String?>(
+                extra == null || extra.isEmpty ? null : jsonEncode(extra),
+              ),
+              photoPaths: Value<String?>(
+                nextPhotos.isEmpty ? null : jsonEncode(nextPhotos),
+              ),
+              updatedAt: Value<int>(ts),
+            ),
+          );
+          await _enqueueSync(id, ts);
 
-      final CatRecord updated = await (_db.select(
-        _db.records,
-      )..where((Records r) => r.id.equals(id))).getSingle();
-      return (record: updated, removedPhotoPaths: removedPhotos);
-    });
+          final CatRecord updated = await (_db.select(
+            _db.records,
+          )..where((Records r) => r.id.equals(id))).getSingle();
+          return (record: updated, removedPhotoPaths: removedPhotos);
+        });
+    _notifyQueued();
+    return result;
   }
 
   Future<void> softDelete(String id) async {
     final int ts = _now().millisecondsSinceEpoch;
-    await (_db.update(
-      _db.records,
-    )..where((Records r) => r.id.equals(id) & r.deletedAt.isNull())).write(
-      RecordsCompanion(deletedAt: Value<int?>(ts), updatedAt: Value<int>(ts)),
-    );
+    await _db.transaction(() async {
+      await (_db.update(
+        _db.records,
+      )..where((Records r) => r.id.equals(id) & r.deletedAt.isNull())).write(
+        RecordsCompanion(deletedAt: Value<int?>(ts), updatedAt: Value<int>(ts)),
+      );
+      await _enqueueSync(id, ts);
+    });
+    _notifyQueued();
   }
 
   Future<Set<String>> softDeleteAndCollectPhotos(String id) async {
     final int ts = _now().millisecondsSinceEpoch;
-    return _db.transaction(() async {
+    final Set<String> photos = await _db.transaction(() async {
       final CatRecord? existing = await getById(id);
       if (existing == null) throw RecordNotFoundException(id);
-      final Set<String> photos = ParsedRecordPayload.parse(
+      final Set<String> existingPhotos = ParsedRecordPayload.parse(
         existing,
       ).photoPaths.toSet();
       await (_db.update(
@@ -335,7 +375,10 @@ class RecordRepository {
       )..where((Records r) => r.id.equals(id) & r.deletedAt.isNull())).write(
         RecordsCompanion(deletedAt: Value<int?>(ts), updatedAt: Value<int>(ts)),
       );
-      return photos;
+      await _enqueueSync(id, ts);
+      return existingPhotos;
     });
+    _notifyQueued();
+    return photos;
   }
 }

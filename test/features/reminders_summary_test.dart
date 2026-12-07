@@ -114,7 +114,7 @@ void main() {
     expect(find.text('剪指甲'), findsOneWidget);
     expect(find.text('清耳'), findsOneWidget);
     expect(find.text('梳毛'), findsNothing);
-    expect(find.text('换粮'), findsNothing);
+    expect(find.text('添粮 / 换粮'), findsNothing);
     expect(find.text('体内驱虫'), findsNothing);
     expect(find.text('体重'), findsNothing);
     expect(find.textContaining('已逾期 5 天'), findsOneWidget);
@@ -158,7 +158,7 @@ void main() {
       ],
     );
     expect(find.byType(ListTile), findsNothing);
-    expect(find.text('下一项：换粮，还有 6 天到期'), findsOneWidget);
+    expect(find.text('下一项：添粮 / 换粮，还有 6 天到期'), findsOneWidget);
     await tester.tap(find.text('管理提醒'));
     await flush(tester);
     expect(find.text('提醒管理页面'), findsOneWidget);

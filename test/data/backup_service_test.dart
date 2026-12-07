@@ -511,7 +511,7 @@ void main() {
     );
   });
 
-  test('拒绝损坏附加信息、重复关系、容量超限和未来记录', () async {
+  test('拒绝损坏附加信息、重复关系和未来记录，同时允许超过 8 格磁贴备份', () async {
     final source = await seedArchive();
     final invalidArchives = <Map<String, dynamic>>[];
     void invalid(void Function(Map<String, dynamic>) mutate) {
@@ -551,18 +551,6 @@ void main() {
           ..['sortOrder'] = 10,
       );
     });
-    invalid((archive) {
-      final tiles = archive['tiles'] as List<dynamic>;
-      for (final tile in tiles) {
-        (tile as Map<String, dynamic>)['size'] = 'wide';
-      }
-      tiles.add(
-        Map<String, dynamic>.from(tiles.first as Map<String, dynamic>)
-          ..['id'] = 'overflow-tile'
-          ..['recordType'] = 'temperature'
-          ..['sortOrder'] = 10,
-      );
-    });
 
     for (final archive in invalidArchives) {
       expect(
@@ -570,6 +558,21 @@ void main() {
         throwsA(isA<BackupException>()),
       );
     }
+
+    // 超过 8 格磁贴（例如 5 块宽磁贴 = 10 格）应允许正常校验导入
+    final manyTilesArchive = _mutableArchive(source);
+    final manyTiles = manyTilesArchive['tiles'] as List<dynamic>;
+    for (final tile in manyTiles) {
+      (tile as Map<String, dynamic>)['size'] = 'wide';
+    }
+    manyTiles.add(
+      Map<String, dynamic>.from(manyTiles.first as Map<String, dynamic>)
+        ..['id'] = 'extra-wide-tile'
+        ..['recordType'] = 'temperature'
+        ..['sortOrder'] = 10,
+    );
+    final summary = service.inspectJson(jsonEncode(manyTilesArchive));
+    expect(summary.tileCount, manyTiles.length);
     expect(photos.commitCalls, 0);
   });
 

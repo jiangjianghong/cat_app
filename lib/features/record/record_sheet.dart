@@ -11,6 +11,7 @@ import '../../core/theme/motion.dart';
 import '../../core/widgets/paw_particles.dart';
 import '../../core/widgets/paw_toast.dart';
 import '../../core/widgets/wheel_picker.dart';
+import '../../data/cloud/cloud_providers.dart';
 import '../../data/db/database.dart';
 import '../../data/models/record_draft.dart';
 import '../../data/models/record_type.dart';
@@ -21,8 +22,10 @@ import '../../data/services/record_submission_service.dart';
 import '../cat/widgets/stored_photo.dart';
 import '../home/tile_presentation.dart';
 import '../reminders/reminder_rule_editor.dart';
+import '../settings/app_settings.dart';
 import 'forms/chips_form.dart';
 import 'forms/composite_form.dart';
+import 'forms/food_form.dart';
 import 'forms/narrative_form.dart';
 import 'forms/numeric_form.dart';
 import 'forms/segmented_form.dart';
@@ -464,6 +467,47 @@ class _RecordSheetState extends ConsumerState<RecordSheet>
       ref.read(recordFormProvider(_args).notifier).replaceDraft(next);
     }
 
+    if (widget.type == RecordType.foodChange) {
+      final List<String> favoriteBrands =
+          ref.watch(appSettingsProvider).value?.favoriteFoodBrands ??
+          const <String>[];
+      final List<String> recentBrands =
+          ref
+              .watch(
+                _recentTextValuesProvider((
+                  catId: widget.catId,
+                  type: widget.type,
+                )),
+              )
+              .value ??
+          const <String>[];
+      return FoodForm(
+        draft: draft,
+        favoriteBrands: favoriteBrands,
+        recentBrands: recentBrands,
+        onChanged: changed,
+        onAddFavoriteBrand: (String brand) async {
+          await ref
+              .read(appSettingsProvider.notifier)
+              .addFavoriteFoodBrand(brand);
+          if (mounted &&
+              ref
+                      .read(appSettingsProvider)
+                      .value
+                      ?.favoriteFoodBrands
+                      .contains(brand) ==
+                  true) {
+            showPawToast(context, '已将「$brand」添加到常用品牌');
+          }
+        },
+        onRemoveFavoriteBrand: (String brand) async {
+          await ref
+              .read(appSettingsProvider.notifier)
+              .removeFavoriteFoodBrand(brand);
+        },
+      );
+    }
+
     return switch (widget.type.form) {
       RecordFormKind.numeric => NumericForm(
         draft: draft,
@@ -552,6 +596,16 @@ class _RecordSheetState extends ConsumerState<RecordSheet>
                 ),
             ],
           ),
+          if (ref.watch(authUserProvider).value != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '照片仅保存在本机，不会上传云端',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: palette.textSecondary,
+                ),
+              ),
+            ),
           if (total > 0) ...<Widget>[
             const SizedBox(height: 10),
             Wrap(
@@ -1155,7 +1209,10 @@ class _RecordSheetRoute extends PopupRoute<void> {
   bool saved = false;
   bool _submitting = false;
   bool _disposed = false;
+  bool _linearDrag = false;
   double _dragDistance = 0;
+
+  bool get linearDrag => _linearDrag;
 
   void setSubmitting(bool value) {
     if (_disposed || !isActive || _submitting == value) return;
@@ -1165,14 +1222,14 @@ class _RecordSheetRoute extends PopupRoute<void> {
 
   @override
   Duration get transitionDuration =>
-      reducedMotion ? Duration.zero : AppDurations.transition;
+      reducedMotion ? Duration.zero : AppDurations.sheetEnter;
 
   @override
   Duration get reverseTransitionDuration => reducedMotion
       ? Duration.zero
       : saved
       ? _saveReturnDuration
-      : AppDurations.transition;
+      : AppDurations.sheetDismiss;
 
   void holdPresentation() {
     _presentationLease ??= presentation.acquire((catId: catId, type: type));
@@ -1220,7 +1277,10 @@ class _RecordSheetRoute extends PopupRoute<void> {
     controller?.reverseDuration = reverseTransitionDuration;
   }
 
-  void startDrag(DragStartDetails details) => _dragDistance = 0;
+  void startDrag(DragStartDetails details) {
+    _dragDistance = 0;
+    _linearDrag = true;
+  }
 
   void updateDrag(DragUpdateDetails details) {
     if (!isCurrent || _submitting || saved) return;
@@ -1247,14 +1307,17 @@ class _RecordSheetRoute extends PopupRoute<void> {
   void cancelDrag() {
     if (!isCurrent) return;
     if (reducedMotion) {
+      _linearDrag = false;
       controller?.value = 1;
       return;
     }
-    controller!.animateTo(
-      1,
-      duration: AppDurations.normal,
-      curve: AppCurves.smooth,
-    );
+    controller!
+        .animateTo(1, duration: AppDurations.normal, curve: AppCurves.sheet)
+        .whenComplete(() {
+          if (!_disposed && controller?.value == 1) {
+            _linearDrag = false;
+          }
+        });
   }
 
   @override
@@ -1301,20 +1364,32 @@ class _RecordRouteMotionState extends State<_RecordRouteMotion> {
   @override
   Widget build(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
+    final Animation<double> animation = widget.route.animation!;
     return AnimatedBuilder(
-      animation: widget.route.animation!,
+      animation: animation,
       child: widget.child,
-      builder: (BuildContext context, Widget? child) => RecordSheetMorph(
-        progress: media.disableAnimations
-            ? 1
-            : AppCurves.emphasized.transform(widget.route.animation!.value),
-        color: Theme.of(context).colorScheme.surface,
-        safeInsets: media.padding.copyWith(
-          bottom: media.viewInsets.bottom,
-        ),
-        sourceRect: widget.route.sourceRect,
-        child: child!,
-      ),
+      builder: (BuildContext context, Widget? child) {
+        final double raw = animation.value.clamp(0.0, 1.0);
+        final double progress;
+        if (media.disableAnimations) {
+          progress = 1;
+        } else if (widget.route.linearDrag) {
+          progress = raw;
+        } else if (animation.status == AnimationStatus.reverse) {
+          progress = 1 - AppCurves.sheet.transform(1 - raw);
+        } else {
+          progress = AppCurves.sheet.transform(raw);
+        }
+        return RecordSheetMorph(
+          progress: progress,
+          color: Theme.of(context).colorScheme.surface,
+          safeInsets: media.padding.copyWith(
+            bottom: media.viewInsets.bottom,
+          ),
+          sourceRect: widget.route.sourceRect,
+          child: child!,
+        );
+      },
     );
   }
 }

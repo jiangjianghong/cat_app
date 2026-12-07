@@ -39,6 +39,20 @@ RecordValidation validateRecordDraft(RecordDraft draft, DateTime now) {
         errors['textValue'] = '请补充异常描述';
       }
     case RecordFormKind.chips:
+      if (draft.type == RecordType.foodChange) {
+        if (draft.foodWeightInvalid) {
+          errors['foodWeight'] = '请输入有效的粮食重量';
+        } else if (draft.extra.containsKey('foodWeight') &&
+            draft.extra['foodWeight'] != null) {
+          final double? weight = draft.foodWeight;
+          if (weight == null ||
+              !weight.isFinite ||
+              weight <= 0 ||
+              weight > 100000) {
+            errors['foodWeight'] = '请输入大于 0 的粮食重量';
+          }
+        }
+      }
     case RecordFormKind.timeOnly:
       break;
   }

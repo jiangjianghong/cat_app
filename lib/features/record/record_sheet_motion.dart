@@ -45,15 +45,14 @@ class _RecordElasticSizeState extends State<RecordElasticSize> {
   }
 }
 
-/// Lays the form out at its natural final size, then morphs its painted bounds.
-/// This avoids a first-frame measurement flash and keeps text layout stable
-/// while the outer container travels from the actual source tile rectangle.
+/// Lays the form out at its natural final size, then slides it smoothly upward
+/// from the bottom edge of the screen with stable text layout and fixed radius.
 class RecordSheetMorph extends SingleChildRenderObjectWidget {
   const RecordSheetMorph({
     required this.progress,
     required this.color,
     required this.safeInsets,
-    required this.sourceRect,
+    this.sourceRect,
     required super.child,
     super.key,
   });
@@ -113,8 +112,6 @@ class RenderRecordSheetMorph extends RenderProxyBox {
   set sourceRect(Rect? value) {
     if (_sourceRect == value) return;
     _sourceRect = value;
-    markNeedsPaint();
-    markNeedsSemanticsUpdate();
   }
 
   Rect get targetRect => Rect.fromLTWH(
@@ -127,22 +124,19 @@ class RenderRecordSheetMorph extends RenderProxyBox {
 
   Rect get visualRect {
     final Rect target = targetRect;
-    final Rect source = _sourceRect ?? target.shift(Offset(0, target.height));
-    return Rect.lerp(source, target, _progress)!;
+    final double clamped = _progress.clamp(0.0, 1.0);
+    final double slideDistance = math.max(
+      target.height,
+      size.height - target.top,
+    );
+    return target.shift(Offset(0, slideDistance * (1 - clamped)));
   }
 
-  double get topRadius => 24 + 8 * _progress;
+  double get topRadius => 32;
 
   Matrix4 get _childTransform {
     final Rect rect = visualRect;
-    return Matrix4.identity()
-      ..translateByDouble(rect.left, rect.top, 0, 1)
-      ..scaleByDouble(
-        rect.width / math.max(1, child!.size.width),
-        rect.height / math.max(1, child!.size.height),
-        1,
-        1,
-      );
+    return Matrix4.translationValues(rect.left, rect.top, 0);
   }
 
   @override
@@ -169,7 +163,9 @@ class RenderRecordSheetMorph extends RenderProxyBox {
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    if (child == null || !visualRect.contains(position)) return false;
+    if (child == null || _progress <= 0 || !visualRect.contains(position)) {
+      return false;
+    }
     return result.addWithPaintTransform(
       transform: _childTransform,
       position: position,
@@ -184,16 +180,21 @@ class RenderRecordSheetMorph extends RenderProxyBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (child == null || _progress <= 0 && _sourceRect == null) return;
+    if (child == null || _progress <= 0) return;
     final Rect rect = visualRect;
     final RRect shape = RRect.fromRectAndCorners(
       rect,
       topLeft: Radius.circular(topRadius),
       topRight: Radius.circular(topRadius),
-      bottomLeft: Radius.circular(24 * (1 - _progress)),
-      bottomRight: Radius.circular(24 * (1 - _progress)),
     );
-    context.canvas.drawRRect(shape.shift(offset), Paint()..color = _color);
+    final RRect shiftedShape = shape.shift(offset);
+    context.canvas.drawShadow(
+      Path()..addRRect(shiftedShape),
+      Colors.black.withValues(alpha: 0.14 * _progress.clamp(0.0, 1.0)),
+      16,
+      false,
+    );
+    context.canvas.drawRRect(shiftedShape, Paint()..color = _color);
     context.pushClipRRect(needsCompositing, offset, rect, shape, (
       context,
       offset,

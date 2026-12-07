@@ -351,17 +351,11 @@ class _TileGridState extends ConsumerState<TileGrid>
         ? TileSize.small
         : TileSize.wide;
 
-    final bool ok;
     try {
-      ok = await ref.read(tileRepositoryProvider).setSize(catId, tile.id, next);
+      await ref.read(tileRepositoryProvider).setSize(catId, tile.id, next);
     } catch (_) {
-      // 「放不下」和「写库炸了」要分开提示：前者要用户先腾格子，后者重试就行。
       if (mounted && widget.catId == catId) _toast('尺寸没保存成功');
-      return;
     }
-
-    if (!mounted || widget.catId != catId || ok) return;
-    _toast('先移除一个');
   }
 
   void _toast(String message) {

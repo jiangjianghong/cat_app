@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 
 import '../../core/theme/colors.dart';
 import '../../core/widgets/paw_toast.dart';
+import '../../data/cloud/account_avatars.dart';
+import '../../data/cloud/cloud_providers.dart';
 import '../../data/db/database.dart';
 import '../../data/models/record_presentation.dart';
 import '../../data/providers.dart';
@@ -174,6 +176,11 @@ class _RecordDetailBodyState extends ConsumerState<_RecordDetailBody> {
                 ).format(record.occurredAt.toLocal()),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+              if (record.createdBy case final String creatorId)
+                _RecordCreatorBadge(
+                  userId: creatorId,
+                  palette: palette,
+                ),
               const SizedBox(height: 20),
               if (!record.details.values.contains(record.primarySummary))
                 SelectableText(
@@ -277,6 +284,38 @@ class _RecordDetailBodyState extends ConsumerState<_RecordDetailBody> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _RecordCreatorBadge extends ConsumerWidget {
+  const _RecordCreatorBadge({required this.userId, required this.palette});
+
+  final String userId;
+  final CreamPalette palette;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final CachedProfile? profile = ref
+        .watch(cachedProfileProvider(userId))
+        .value;
+    if (profile == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AccountAvatarBadge(avatarKey: profile.avatarKey, size: 20),
+          const SizedBox(width: 6),
+          Text(
+            '由 ${profile.displayName} 记录',
+            key: const ValueKey<String>('record-detail-creator'),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textSecondary),
+          ),
+        ],
       ),
     );
   }

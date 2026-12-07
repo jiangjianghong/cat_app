@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/colors.dart';
@@ -10,10 +9,8 @@ import '../../core/theme/motion.dart';
 import '../../core/theme/shapes.dart';
 import '../../core/widgets/paw_toast.dart';
 import '../../data/db/database.dart';
-import '../../data/models/enums.dart';
 import '../../data/models/record_type.dart';
 import '../../data/providers.dart';
-import '../../data/repositories/tile_repository.dart';
 import '../home/tile_edit_mode.dart';
 import '../home/drawer_motion.dart';
 import '../home/tile_motion.dart';
@@ -151,9 +148,6 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
         final added = await repository.add(catId, type);
         if (!added) {
           if (ticket != null) _flights.cancelArrival(ticket);
-          if (mounted && widget.catId == catId) {
-            _toast = showPawToast(context, '先移除一个');
-          }
           return;
         }
       }
@@ -197,12 +191,24 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer>
     _snap.stop();
     if (_reduceMotion) {
       _setHeight(clamped);
-    } else {
-      _snap.value = _height;
-      _snap.animateWith(
-        SpringSimulation(AppCurves.spring, _height, clamped, velocity),
-      );
+      return;
     }
+    final double distance = (clamped - _height).abs();
+    if (distance < 0.5) {
+      _setHeight(clamped);
+      return;
+    }
+    final double refDistance = math.max(1, _halfHeight - _handleHeight);
+    final double ratio = (distance / refDistance).clamp(0.0, 1.4);
+    final bool isFling = velocity.abs() >= 400;
+    final Duration duration = isFling
+        ? Duration(
+            milliseconds: (360 - (velocity.abs() / 30).clamp(0, 100)).round(),
+          )
+        : Duration(milliseconds: (320 + 120 * ratio).round());
+    final Curve curve = isFling ? AppCurves.sheet : AppCurves.drawer;
+    _snap.value = _height;
+    _snap.animateTo(clamped, duration: duration, curve: curve);
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
@@ -426,12 +432,10 @@ class _ExpandedDrawer extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final AsyncValue<List<Tile>> tiles = ref.watch(tilesProvider(catId));
     final Set<RecordType> active = <RecordType>{};
-    int usedSlots = 0;
     if (tiles.hasValue) {
       for (final Tile tile in tiles.requireValue) {
         final RecordType? type = RecordType.fromStorageKey(tile.recordType);
         if (type != null) active.add(type);
-        usedSlots += tile.size.slots;
       }
     }
     var entranceIndex = 0;
@@ -511,9 +515,6 @@ class _ExpandedDrawer extends ConsumerWidget {
                         catId: catId,
                         type: type,
                         active: active.contains(type),
-                        canAdd:
-                            active.contains(type) ||
-                            usedSlots + 1 <= TileRepository.maxSlots,
                         onOpen: () => onOpenRecord(type),
                         onOpenHistory: onOpenHistory == null
                             ? null
@@ -535,7 +536,7 @@ class _ExpandedDrawer extends ConsumerWidget {
   Widget _entrance(BuildContext context, Widget child, int index) {
     if (MediaQuery.disableAnimationsOf(context)) return child;
 
-    final delay = AppDurations.stagger * index;
+    final delay = Duration(milliseconds: 28 * math.min(index, 8));
     final duration = delay + AppDurations.normal;
     // Keep the stagger on the animation timeline. A delayed Future outlives a
     // dismissed drawer; this native controller is cancelled when disposed.
@@ -564,7 +565,6 @@ class _RecordTypeRow extends StatelessWidget {
     required this.catId,
     required this.type,
     required this.active,
-    required this.canAdd,
     required this.onOpen,
     required this.onOpenHistory,
     required this.onToggle,
@@ -575,7 +575,6 @@ class _RecordTypeRow extends StatelessWidget {
   final String catId;
   final RecordType type;
   final bool active;
-  final bool canAdd;
   final VoidCallback onOpen;
   final VoidCallback? onOpenHistory;
   final VoidCallback onToggle;
@@ -583,7 +582,6 @@ class _RecordTypeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool disabled = !active && !canAdd;
     final CreamPalette palette = CreamPalette.of(Theme.of(context).brightness);
     return ListTile(
       key: key,
@@ -611,14 +609,9 @@ class _RecordTypeRow extends StatelessWidget {
                 color: palette.textTertiary,
               ),
             ),
-          if (disabled)
-            const Padding(
-              padding: EdgeInsets.only(right: 6),
-              child: Text('先移除一个', style: TextStyle(fontSize: 11)),
-            ),
           IconButton(
             tooltip: active ? '移除${type.label}' : '添加${type.label}',
-            onPressed: disabled || pending ? null : onToggle,
+            onPressed: pending ? null : onToggle,
             icon: Icon(active ? Icons.remove : Icons.add),
           ),
         ],

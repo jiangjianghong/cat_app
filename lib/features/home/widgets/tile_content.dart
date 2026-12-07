@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/colors.dart';
@@ -97,20 +99,41 @@ class TileContent extends StatelessWidget {
       );
     }
     if (weightTrend.isEmpty) return body;
+    if (isWide) {
+      return LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          if (constraints.maxWidth < 168) return body;
+          final double chartHeight = math.min(
+            46,
+            math.max(24, constraints.maxHeight),
+          );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.44,
+                ),
+                child: body,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: WeightSparkline(
+                  points: weightTrend,
+                  color: accent,
+                  height: chartHeight,
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    }
     final Widget chart = WeightSparkline(
       points: weightTrend,
       color: accent,
-      height: isWide ? 36 : 18,
+      height: 18,
     );
-    if (isWide) {
-      return Row(
-        children: <Widget>[
-          Expanded(child: body),
-          const SizedBox(width: 12),
-          SizedBox(width: 96, child: chart),
-        ],
-      );
-    }
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         if (constraints.maxHeight < 42) return body;

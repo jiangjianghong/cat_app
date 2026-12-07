@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/colors.dart';
+import '../../data/cloud/cloud_error_mapper.dart';
+import '../../data/cloud/cloud_providers.dart';
 import '../../data/db/database.dart';
 import '../../data/db/web_database_options.dart';
 import '../../data/models/cat_draft.dart';
@@ -183,6 +185,14 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
       draft.themeColorIndex,
       isDark: Theme.of(context).brightness == Brightness.dark,
     );
+    final bool signedIn = ref.watch(authUserProvider).value != null;
+    final CatCloudMetaData? cloudMeta = !signedIn || widget.catId == null
+        ? null
+        : ref.watch(catCloudMetaProvider(widget.catId!)).value;
+    final bool isSharedAdmin =
+        signedIn &&
+        cloudMeta?.syncedToCloud == true &&
+        cloudMeta?.myRole == 'admin';
     return Align(
       alignment: Alignment.topCenter,
       child: SingleChildScrollView(
@@ -228,6 +238,19 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
                   ],
                 ),
               ),
+              if (signedIn)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '头像仅保存在本机，不会上传云端',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: CreamPalette.of(
+                        Theme.of(context).brightness,
+                      ).textSecondary,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 24),
               TextField(
                 key: const ValueKey<String>('cat-name'),
@@ -387,13 +410,23 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
                 const Divider(),
                 const SizedBox(height: 12),
                 TextButton.icon(
-                  onPressed: busy ? null : _delete,
+                  onPressed: busy
+                      ? null
+                      : (isSharedAdmin ? _leaveSharedCat : _delete),
                   style: TextButton.styleFrom(
                     foregroundColor: Theme.of(context).colorScheme.error,
                     minimumSize: const Size(0, 48),
                   ),
-                  icon: const Icon(Icons.delete_outline),
-                  label: Text(_deleting ? '正在处理…' : '删除猫咪'),
+                  icon: Icon(
+                    isSharedAdmin
+                        ? Icons.exit_to_app_rounded
+                        : Icons.delete_outline,
+                  ),
+                  label: Text(
+                    _deleting
+                        ? '正在处理…'
+                        : (isSharedAdmin ? '退出共同管理' : '删除猫咪'),
+                  ),
                 ),
               ],
             ],
@@ -639,13 +672,19 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
         widget.catId!,
       );
       if (!mounted) return;
+      final CatCloudMetaData? cloudMeta = ref
+          .read(catCloudMetaProvider(widget.catId!))
+          .value;
+      final bool isSyncedOwner = cloudMeta?.syncedToCloud == true;
       final bool? confirmed = await showDialog<bool>(
         context: context,
         builder: (BuildContext context) => AlertDialog(
           title: const Text('删除猫咪？'),
           content: SingleChildScrollView(
             child: Text(
-              '将同时删除 ${preview.recordCount} 条记录。\n猫咪资料、记录、磁贴、提醒和图片均无法在应用中恢复。',
+              '将同时删除 ${preview.recordCount} 条记录。\n'
+              '猫咪资料、记录、磁贴、提醒和图片均无法在应用中恢复。'
+              '${isSyncedOwner ? '\n\n此猫咪已开启云同步，删除后将同步移除所有共同管理员的这只猫咪数据。' : ''}',
             ),
           ),
           actions: <Widget>[
@@ -689,6 +728,65 @@ class _CatEditorPageState extends ConsumerState<CatEditorPage> {
       if (mounted) setState(() => _actionError = '删除失败，资料已保留，请重试');
     } finally {
       if (mounted && !deleted) setState(() => _deleting = false);
+    }
+  }
+
+  Future<void> _leaveSharedCat() async {
+    if (_deleting || widget.catId == null) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('退出共同管理？'),
+        content: const Text(
+          '退出后这只猫咪将从你的列表移除，不会影响创建者及其他共同管理员的数据。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('确认退出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    bool left = false;
+    setState(() {
+      _deleting = true;
+      _actionError = null;
+    });
+    try {
+      final List<Cat> before = await ref.read(catsProvider.future);
+      final String? selectedBefore = ref.read(selectedCatIdProvider);
+      final int removedIndex = before.indexWhere(
+        (Cat cat) => cat.id == widget.catId,
+      );
+      await ref.read(syncEngineProvider).leaveSharedCat(widget.catId!);
+      left = true;
+      if (!mounted) return;
+      ref.read(tileEditModeProvider.notifier).exit();
+      final List<Cat> remaining = before
+          .where((Cat cat) => cat.id != widget.catId)
+          .toList();
+      if (remaining.isEmpty) {
+        ref.read(selectedCatIdProvider.notifier).clear();
+      } else if (selectedBefore == widget.catId ||
+          selectedBefore == null && removedIndex == 0) {
+        ref
+            .read(selectedCatIdProvider.notifier)
+            .select(remaining[removedIndex.clamp(0, remaining.length - 1)].id);
+      }
+      context.go('/');
+    } on Object catch (error) {
+      if (mounted) setState(() => _actionError = mapCloudErrorMessage(error));
+    } finally {
+      if (mounted && !left) setState(() => _deleting = false);
     }
   }
 

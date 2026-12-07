@@ -194,7 +194,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('8格已满时添加按钮禁用并提示先移除一个', (WidgetTester tester) async {
+  testWidgets('超过 8 格时仍可继续添加磁贴且不显示先移除一个', (WidgetTester tester) async {
     final TileRepository tiles = TileRepository(db);
     for (final RecordType type in <RecordType>[
       RecordType.weight,
@@ -208,7 +208,7 @@ void main() {
     ]) {
       await tiles.add(catId, type);
     }
-    expect(await tiles.usedSlots(catId), TileRepository.maxSlots);
+    expect(await tiles.usedSlots(catId), 9);
     await pumpDrawer(tester);
 
     await tester.scrollUntilVisible(
@@ -227,7 +227,7 @@ void main() {
     expect(add, findsOneWidget);
     expect(
       find.descendant(of: row, matching: find.text('先移除一个')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       tester
@@ -235,7 +235,14 @@ void main() {
             find.ancestor(of: add, matching: find.byType(IconButton)),
           )
           .onPressed,
-      isNull,
+      isNotNull,
+    );
+    await tester.tap(add);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      await tester.runAsync(() => tiles.usedSlots(catId)),
+      10,
     );
   });
 

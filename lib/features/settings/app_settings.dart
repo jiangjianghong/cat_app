@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +20,7 @@ class AppSettings {
     this.hapticsEnabled = true,
     this.defaultHistoryRange = HistoryRange.days90,
     this.defaultIntervals = const <String, int>{},
+    this.favoriteFoodBrands = const <String>[],
   });
 
   final ThemeMode themeMode;
@@ -32,6 +33,9 @@ class AppSettings {
 
   /// 新建猫咪时覆盖各类排期提醒默认周期的模板（key 为 [RecordType.storageKey]）。
   final Map<String, int> defaultIntervals;
+
+  /// 用户保存的常用猫粮品牌（去重保序，最多 50 个）。
+  final List<String> favoriteFoodBrands;
 
   TimeOfDay get notificationTime =>
       TimeOfDay(hour: notificationHour, minute: notificationMinute);
@@ -52,6 +56,7 @@ class AppSettings {
     bool? hapticsEnabled,
     HistoryRange? defaultHistoryRange,
     Map<String, int>? defaultIntervals,
+    List<String>? favoriteFoodBrands,
   }) => AppSettings(
     themeMode: themeMode ?? this.themeMode,
     reduceMotion: reduceMotion ?? this.reduceMotion,
@@ -64,7 +69,27 @@ class AppSettings {
     defaultIntervals: defaultIntervals == null
         ? this.defaultIntervals
         : Map<String, int>.unmodifiable(defaultIntervals),
+    favoriteFoodBrands: favoriteFoodBrands == null
+        ? this.favoriteFoodBrands
+        : normalizeFoodBrands(favoriteFoodBrands),
   );
+
+  static List<String> normalizeFoodBrands(Iterable<Object?> raw) {
+    final List<String> result = <String>[];
+    final Set<String> seen = <String>{};
+    for (final Object? item in raw) {
+      if (item is! String) continue;
+      final String trimmed = item.trim();
+      if (trimmed.isEmpty || trimmed.length > 64) continue;
+      if (seen.add(trimmed)) {
+        result.add(trimmed);
+        if (result.length >= 50) break;
+      }
+    }
+    return result.isEmpty
+        ? const <String>[]
+        : List<String>.unmodifiable(result);
+  }
 
   Map<String, Object> toJson() => <String, Object>{
     'version': 1,
@@ -76,6 +101,7 @@ class AppSettings {
     'hapticsEnabled': hapticsEnabled,
     'defaultHistoryRange': defaultHistoryRange.name,
     if (defaultIntervals.isNotEmpty) 'defaultIntervals': defaultIntervals,
+    if (favoriteFoodBrands.isNotEmpty) 'favoriteFoodBrands': favoriteFoodBrands,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -111,6 +137,10 @@ class AppSettings {
         }
       }
     }
+    final Object? rawBrands = json['favoriteFoodBrands'];
+    final List<String> brands = rawBrands is List<Object?>
+        ? normalizeFoodBrands(rawBrands)
+        : const <String>[];
     final Object? hour = json['notificationHour'];
     final Object? minute = json['notificationMinute'];
     return AppSettings(
@@ -132,6 +162,7 @@ class AppSettings {
       defaultIntervals: intervals.isEmpty
           ? const <String, int>{}
           : Map<String, int>.unmodifiable(intervals),
+      favoriteFoodBrands: brands,
     );
   }
 
@@ -145,7 +176,8 @@ class AppSettings {
       notificationMinute == other.notificationMinute &&
       hapticsEnabled == other.hapticsEnabled &&
       defaultHistoryRange == other.defaultHistoryRange &&
-      mapEquals(defaultIntervals, other.defaultIntervals);
+      mapEquals(defaultIntervals, other.defaultIntervals) &&
+      listEquals(favoriteFoodBrands, other.favoriteFoodBrands);
 
   @override
   int get hashCode {
@@ -161,6 +193,7 @@ class AppSettings {
       Object.hashAll(<Object>[
         for (final String key in keys) Object.hash(key, defaultIntervals[key]),
       ]),
+      Object.hashAll(favoriteFoodBrands),
     );
   }
 }
@@ -316,6 +349,28 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
   Future<void> resetDefaultIntervals() => _enqueue(
     (current) => current.copyWith(defaultIntervals: const <String, int>{}),
   );
+
+  Future<void> addFavoriteFoodBrand(String brand) => _enqueue((current) {
+    final String trimmed = brand.trim();
+    if (trimmed.isEmpty ||
+        trimmed.length > 64 ||
+        current.favoriteFoodBrands.contains(trimmed)) {
+      return current;
+    }
+    return current.copyWith(
+      favoriteFoodBrands: <String>[...current.favoriteFoodBrands, trimmed],
+    );
+  });
+
+  Future<void> removeFavoriteFoodBrand(String brand) => _enqueue((current) {
+    final String trimmed = brand.trim();
+    if (!current.favoriteFoodBrands.contains(trimmed)) return current;
+    return current.copyWith(
+      favoriteFoodBrands: current.favoriteFoodBrands
+          .where((String item) => item != trimmed)
+          .toList(),
+    );
+  });
 
   Future<void> setSystemNotificationsEnabled(bool value) => _enqueue(
     (current) => current.copyWith(systemNotificationsEnabled: value),

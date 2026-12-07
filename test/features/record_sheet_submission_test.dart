@@ -321,7 +321,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('来源磁贴的真实矩形和圆角插值，取消时沿原路缩回', (tester) async {
+  testWidgets('记录弹窗从屏幕底部优雅滑入，取消时沿底部滑出（不从按钮形变）', (tester) async {
     const Rect source = Rect.fromLTWH(24, 80, 160, 140);
     await mount(
       tester,
@@ -332,20 +332,23 @@ void main() {
     final RenderRecordSheetMorph morph = tester.renderObject(
       find.byType(RecordSheetMorph),
     );
-    expect(morph.visualRect, source);
-    expect(morph.topRadius, 24);
+    expect(morph.visualRect.width, morph.targetRect.width);
+    expect(morph.visualRect.top, greaterThanOrEqualTo(morph.size.height));
+    expect(morph.topRadius, 32);
     await tester.pump(const Duration(milliseconds: 180));
-    expect(morph.visualRect.width, greaterThan(source.width));
-    expect(morph.visualRect.width, lessThan(morph.targetRect.width));
-    expect(morph.topRadius, inExclusiveRange(24, 32));
-    await tester.pump(const Duration(milliseconds: 400));
+    expect(morph.visualRect.width, morph.targetRect.width);
+    expect(morph.visualRect.top, greaterThan(morph.targetRect.top));
+    expect(morph.visualRect.top, lessThan(morph.size.height));
+    expect(morph.topRadius, 32);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(morph.visualRect, morph.targetRect);
     expect(morph.topRadius, 32);
 
     Navigator.of(tester.element(find.byType(RecordSheet))).pop();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(morph.visualRect.width, lessThan(morph.targetRect.width));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(morph.visualRect.width, morph.targetRect.width);
+    expect(morph.visualRect.top, greaterThan(morph.targetRect.top));
     await finishRoute(tester);
     expect(find.byType(RecordSheet), findsNothing);
     expect(records.attempts, isEmpty);
@@ -374,7 +377,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('保存先收圆画勾，再缩回来源，最后播放一次运动爪印', (tester) async {
+  testWidgets('保存先收圆画勾，再从底部平滑滑出，最后播放一次运动爪印', (tester) async {
     await mount(
       tester,
       type: RecordType.bath,
@@ -403,8 +406,9 @@ void main() {
     )!;
     await tester.pump();
     expect(route.isCurrent, isFalse, reason: '对勾完成后应已开始退出路由');
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(morph.visualRect.width, lessThan(morph.targetRect.width));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(morph.visualRect.width, morph.targetRect.width);
+    expect(morph.visualRect.top, greaterThan(morph.targetRect.top));
     await tester.pump(const Duration(milliseconds: 240));
     await tester.pump();
     expect(find.byType(RecordSheet), findsNothing);
