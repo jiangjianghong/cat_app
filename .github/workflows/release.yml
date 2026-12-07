@@ -49,9 +49,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          fetch-tags: true
 
       - name: Compute version and release metadata
         id: meta
@@ -479,8 +476,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
